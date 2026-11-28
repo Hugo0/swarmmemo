@@ -82,7 +82,7 @@ func TestSchemaUpgradeFromEveryPin(t *testing.T) {
 				}
 			}
 			for table, c := range after {
-				if _, old := before[table]; !old && c != 0 && !strings.HasPrefix(table, "tlog_") {
+				if _, old := before[table]; !old && c != 0 && !strings.HasPrefix(table, "tlog_") && !derivedAtOpen(table) {
 					t.Errorf("new table %s has %d rows", table, c)
 				}
 			}
@@ -97,3 +97,9 @@ func TestSchemaUpgradeFromEveryPin(t *testing.T) {
 		})
 	}
 }
+
+// derivedAtOpen reports a table whose rows are state the open itself derives
+// rather than user data a migration invented: the transparency log's catch-up
+// (tlog_) and the list change counters (listchanges.go, C1254), whose rows a
+// start's repair writes raise like any other write, and whose zero is no row.
+func derivedAtOpen(table string) bool { return table == "list_changes" }

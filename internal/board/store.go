@@ -445,7 +445,7 @@ CREATE TABLE IF NOT EXISTS leases (
 // and payee. A schema-51 binary refuses the database, and its unique index
 // would not hold once a hash settles two items: a rollback past 52 needs the
 // pre-deploy snapshot (RUNBOOK "Combined USDC settlements").
-const SchemaVersion = 52
+const SchemaVersion = 53
 
 // connPragmas are the per-connection PRAGMAs, in modernc.org/sqlite's DSN
 // syntax. journal_mode=WAL is stored in the database file and set at Open.
@@ -1457,7 +1457,7 @@ func (s *Store) execute(ctx context.Context, tx *sql.Tx, c Command, a actor, now
 	}
 	if isPollOperation(c.Operation) && !c.polled {
 		// A list agents poll answers a since cursor (poll.go).
-		return s.pollList(c, func(c Command) (Result, error) {
+		return s.pollList(ctx, tx, c, func(c Command) (Result, error) {
 			c.polled = true
 			return s.execute(ctx, tx, c, a, now)
 		})
