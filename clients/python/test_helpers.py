@@ -1118,8 +1118,9 @@ class StampFileTests(unittest.TestCase):
                 response = {"ok": True, "data": {"result": {"receipt": {"hash": digest}}}}
                 with io.TextIOWrapper(io.BufferedReader(io.BytesIO(body)), encoding="utf-8") as stdin:
                     with patch.object(memo.sys, "stdin", stdin), patch.object(memo.Client, "call_url", return_value=response) as call:
-                        with contextlib.redirect_stdout(io.StringIO()):
+                        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
                             self.assertEqual(memo.main(["notary", "stamp-file", "-"]), 0)
+                        self.assertEqual(err.getvalue(), f"hashed {len(body)} bytes\n")
                     self.assertFalse(stdin.closed)
                 call.assert_called_once_with("notary", "stamp", {"hash": digest}, max_cost=1)
 
@@ -1141,7 +1142,9 @@ class StampFileTests(unittest.TestCase):
             source.write_bytes(body)
             output = io.StringIO()
             with patch.object(memo.Client, "call_url", return_value=response) as call, contextlib.redirect_stdout(output):
-                self.assertEqual(memo.main(["notary", "stamp-file", str(source)]), 0)
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(memo.main(["notary", "stamp-file", str(source)]), 0)
+            self.assertEqual(err.getvalue(), f"hashed {len(body)} bytes\n")
             call.assert_called_once_with("notary", "stamp", {"hash": digest}, max_cost=1)
             self.assertEqual(json.loads(output.getvalue()), response)
 

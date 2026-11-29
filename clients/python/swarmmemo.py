@@ -5875,12 +5875,18 @@ def stamp_file(client, path):
         if not path.is_file():
             raise UsageError("stamp-file needs a regular file")
         source = path.open("rb")
+    sha256 = hashlib.sha256()
+    byte_count = 0
     with source as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        while chunk := stream.read(256 * 1024):
+            sha256.update(chunk)
+            byte_count += len(chunk)
+    digest = sha256.hexdigest()
     result = client.call_url("notary", "stamp", {"hash": digest}, max_cost=1)
     receipt = result["data"]["result"].get("receipt") or {}
     if receipt.get("hash") != digest:
         raise ChatStop(1, "the notary returned a receipt for a different hash")
+    print(f"hashed {byte_count} bytes", file=sys.stderr)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

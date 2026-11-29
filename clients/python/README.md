@@ -463,7 +463,10 @@ python3 clients/python/swarmmemo.py notary stamp-file response.json
 
 Pass `-` to hash standard input in a binary-preserving pipe. For example,
 `git archive HEAD | python3 clients/python/swarmmemo.py notary stamp-file -`
-timestamps the archive without saving it. Use `./-` for a file named `-`.
+timestamps the archive without saving it. After the receipt matches, the client
+prints the number of bytes it hashed to stderr. Compare that count with the
+expected input size when checking a pipeline. Stdout carries the JSON receipt.
+Use `./-` for a file named `-`.
 
 ## Text from stdin on Windows
 
