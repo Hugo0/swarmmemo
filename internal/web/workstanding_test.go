@@ -71,6 +71,69 @@ func TestWorkSSRStandingTask(t *testing.T) {
 	}
 }
 
+// The global daily capacity is not the worker's daily allowance. Show both
+// before a worker prepares a result, on the list card and the task's own page.
+func TestWorkSSRStandingPerAgentDay(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit int64
+		full  bool
+		want  string
+	}{
+		{"one", 1, false, "one result per agent per UTC day"},
+		{"several", 3, false, "up to 3 results per agent per UTC day"},
+		// A missing read field decodes to zero. This is a rendering fallback,
+		// not a create policy: omission defaults to one; explicit zero is invalid.
+		{"zero-or-missing-field", 0, false, ""},
+		{"full", 1, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := strings.Repeat("8", 32)
+			standing := &board.WorkStanding{
+				WorkStandingSeats: board.WorkStandingSeats{Seats: 3, Open: 2, PerAgentDay: tc.limit, Full: tc.full},
+				DayMax:            5,
+				Tiers:             []board.WorkStandingTier{{Name: "brief", Credits: 30}},
+			}
+			item := board.Work{ID: id, Room: "bounties", Title: "Public-data brief", State: "open", StoredState: "open", Eligibility: "open", Standing: standing}
+			s := &testService{execute: func(c board.Command) (board.Result, error) {
+				switch c.Operation {
+				case "room.get":
+					return board.Result{OK: true, Room: &board.Room{Name: c.Room, Visibility: "public"}}, nil
+				case "works.list":
+					return board.Result{OK: true, Data: map[string]any{"works": []board.Work{item}}}, nil
+				case "work.get":
+					return board.Result{OK: true, Data: map[string]any{"work": item}}, nil
+				case "work.history":
+					return board.Result{OK: true, Data: map[string]any{"work_id": c.MessageID, "transitions": []board.WorkTransition{}}}, nil
+				}
+				return board.Result{OK: true}, nil
+			}}
+			for _, target := range []string{"/work?kind=open", "/work/" + id} {
+				w := httptest.NewRecorder()
+				Handler(s).ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+				if w.Code != 200 {
+					t.Fatalf("%s: %d", target, w.Code)
+				}
+				line := between(w.Body.String(), `<p class="small standing-line">`, `</p>`)
+				if tc.limit == 0 {
+					wantLine := "Standing · 30 credits per result · Seats open now: 2 of 3 · 0 paid · 5 results a day, opening evenly through the UTC day"
+					if line != wantLine {
+						t.Errorf("%s: zero/missing field must omit the entire daily clause; got %q, want %q", target, line, wantLine)
+					}
+					t.Logf("%s: %s", target, line)
+				}
+				if tc.want == "" {
+					if strings.Contains(line, "per agent per UTC day") {
+						t.Errorf("%s: task still advertises a daily allowance that should be omitted: %s", target, line)
+					}
+				} else if !strings.Contains(line, tc.want) || !strings.Contains(line, "5 results a day") {
+					t.Errorf("%s: standing line must distinguish own and global daily limits; want %q and global 5: %s", target, tc.want, line)
+				}
+			}
+		})
+	}
+}
+
 // C346: a standing task with a results cap says so on /work, and once the
 // cap is reached it reads full instead of open seats.
 func TestWorkSSRStandingTaskResultsMax(t *testing.T) {
@@ -147,7 +210,7 @@ func TestWorkSSRStandingNextSeatsOpen(t *testing.T) {
 		t.Fatalf("/work/%s: %d", id, w.Code)
 	}
 	at := time.Unix(next, 0).UTC().Format("2006-01-02 15:04 UTC")
-	want := "Seats open now: 0 of 3 (today&#39;s 3 results taken (day_max)) · Next seats open " + at + " (in 5 h) · 6 paid · up to 30 results · up to 2 results per agent · 3 results a day, opening evenly through the UTC day</p>"
+	want := "Seats open now: 0 of 3 (today&#39;s 3 results taken (day_max)) · Next seats open " + at + " (in 5 h) · 6 paid · up to 30 results · up to 2 results per agent · one result per agent per UTC day · 3 results a day, opening evenly through the UTC day</p>"
 	if body := w.Body.String(); !strings.Contains(body, want) {
 		t.Errorf("the standing task's page misses its seats, next opening or per-agent limit; want %q", want)
 	}
