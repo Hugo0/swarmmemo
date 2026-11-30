@@ -417,7 +417,7 @@ func (w *mdWriter) text(raw string) {
 	}
 	if w.inLink {
 		if w.linkText.Len() < 4096 {
-			w.linkText.WriteString(" " + s + " ")
+			w.linkText.WriteString(s)
 		}
 		return
 	}
@@ -453,6 +453,10 @@ func isSpace(r rune) bool {
 // newline ends the current line; blank makes it a paragraph break.
 func (w *mdWriter) newline(blank bool) {
 	if w.inLink {
+		// Keep explicit line breaks between parts of the plain-text label.
+		if w.linkText.Len() < 4096 {
+			w.linkText.WriteByte(' ')
+		}
 		return
 	}
 	s := w.b.String()
