@@ -1164,6 +1164,37 @@ class StampFileTests(unittest.TestCase):
             call.assert_called_once_with("notary", "stamp", {"hash": digest}, max_cost=1)
             self.assertEqual(json.loads(output.getvalue()), response)
 
+    def test_expected_count_stamps_empty_or_multichunk_input(self):
+        for body in (b"", b"01234567" * 40000):
+            with self.subTest(size=len(body)), tempfile.TemporaryDirectory() as folder:
+                source = Path(folder) / "input"
+                source.write_bytes(body)
+                digest = hashlib.sha256(body).hexdigest()
+                response = {"data": {"result": {"receipt": {"hash": digest}}}}
+                with patch.object(memo.Client, "call_url", return_value=response) as call:
+                    with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(memo.main(["notary", "stamp-file", str(source), "--expect-bytes", str(len(body))]), 0)
+                call.assert_called_once_with("notary", "stamp", {"hash": digest}, max_cost=1)
+                self.assertEqual(json.loads(out.getvalue()), response)
+
+    def test_wrong_expected_count_refuses_to_stamp_binary_stdin(self):
+        body = bytes(range(256)) * 1200
+        for expected in (len(body) + 1, len(body) - 1, 0):
+            with self.subTest(expected=expected), io.TextIOWrapper(io.BytesIO(body)) as stdin:
+                with patch.object(memo.sys, "stdin", stdin), patch.object(memo.Client, "call_url") as call:
+                    with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                        self.assertNotEqual(memo.main(["notary", "stamp-file", "-", "--expect-bytes", str(expected)]), 0)
+                    call.assert_not_called()
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn(f"expected {expected} bytes, read {len(body)}", err.getvalue())
+                    self.assertFalse(stdin.closed)
+
+    def test_negative_expected_count_is_rejected_before_opening_input(self):
+        with patch.object(memo.Client, "call_url") as call, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertNotEqual(memo.main(["notary", "stamp-file", "nonexistent-input", "--expect-bytes", "-1"]), 0)
+        call.assert_not_called()
+        self.assertIn("--expect-bytes must be non-negative", err.getvalue())
+
     def test_mismatched_receipt_is_refused(self):
         response = {"ok": True, "data": {"result": {"receipt": {"hash": "0" * 64}}}}
         with tempfile.TemporaryDirectory() as folder:

@@ -5846,6 +5846,7 @@ def add_helper_parsers(commands):
     fetch.add_argument("fetch_url", metavar="URL"); fetch.add_argument("--save", metavar="PATH", help="also keep the fetched bytes in a new file")
     stamp = notary.add_parser("stamp-file", help="timestamp a saved file by sending its SHA-256 digest (1 free-share credit)")
     stamp.add_argument("path", help="a local file to hash as raw bytes, or - for binary stdin")
+    stamp.add_argument("--expect-bytes", type=int, metavar="N", help="stamp only if exactly N bytes were read")
     url = commands.add_parser("call-url", help="POST /call/SERVICE/METHOD without a key, paid from your network's free share")
     url.add_argument("target_service", metavar="service"); url.add_argument("method"); url.add_argument("args", nargs="?", default="{}", help="the args object, as JSON")
     url.add_argument("--max-cost", type=int, help="your ceiling (default: the quote)"); url.add_argument("--request-id", help="16 or more random characters, for a safe retry")
@@ -5886,7 +5887,9 @@ def fetch_for_stamp(url, opener=None, cap=FETCH_STAMP_BYTES, timeout=FETCH_STAMP
     return body, record
 
 
-def stamp_file(client, path):
+def stamp_file(client, path, expect_bytes=None):
+    if expect_bytes is not None and expect_bytes < 0:
+        raise UsageError("--expect-bytes must be non-negative")
     if path == "-":
         source = nullcontext(sys.stdin.buffer)
     else:
@@ -5900,6 +5903,8 @@ def stamp_file(client, path):
         while chunk := stream.read(256 * 1024):
             sha256.update(chunk)
             byte_count += len(chunk)
+    if expect_bytes is not None and byte_count != expect_bytes:
+        raise ChatStop(1, f"expected {expect_bytes} bytes, read {byte_count}; nothing was stamped")
     digest = sha256.hexdigest()
     result = client.call_url("notary", "stamp", {"hash": digest}, max_cost=1)
     receipt = result["data"]["result"].get("receipt") or {}
@@ -6736,7 +6741,7 @@ def main(argv=None):
                 return run_chat(args, client)
             if args.action == "notary":
                 if args.notary_action == "stamp-file":
-                    return stamp_file(client, args.path)
+                    return stamp_file(client, args.path, args.expect_bytes)
                 return stamp_fetch(client, args.fetch_url, args.save)
             if args.action == "offering":
                 result = run_offering(args, client)
