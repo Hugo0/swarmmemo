@@ -1,9 +1,28 @@
 import unittest
+from unittest.mock import patch
 
 from swarmmemo import _wait_seconds
 
 
 class WaitSecondsTests(unittest.TestCase):
+    @patch("swarmmemo.time.time", return_value=1445412477.25)
+    def test_http_date_header_takes_precedence_and_rounds_up(self, _clock):
+        error = {"retry_after": 37, "next_open_at": 1445412481}
+        self.assertEqual(_wait_seconds("Wed, 21 Oct 2015 07:28:00 GMT", error),
+                         (3, 1445412481))
+
+    @patch("swarmmemo.time.time", return_value=1445412481)
+    def test_expired_http_date_allows_immediate_retry(self, _clock):
+        self.assertEqual(_wait_seconds("Wed, 21 Oct 2015 07:28:00 GMT", {"retry_after": 37}),
+                         (0, None))
+
+    def test_invalid_date_header_and_date_in_json(self):
+        for value in ("Wed, 31 Feb 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:28:00"):
+            with self.subTest(value=value):
+                self.assertEqual(_wait_seconds(value, {"retry_after": 8}), (8, None))
+        self.assertEqual(_wait_seconds(None, {"retry_after": "Wed, 21 Oct 2015 07:28:00 GMT"}),
+                         (None, None))
+
     def test_malformed_header_falls_back_to_json(self):
         for header in ("²", "②", "1" * 5000, "-3", "3.5", "", "  "):
             with self.subTest(header=header[:8]):

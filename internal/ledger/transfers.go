@@ -60,6 +60,18 @@ func (l *Ledger) ActiveBreaker(ctx context.Context, q allowance.Querier, account
 	return b, err == nil, err
 }
 
+// EscrowPayPends reports whether an escrow payout from account would be
+// pending now (an active transfer breaker, or frozen transfers) rather than
+// done, the same test escrowPay applies. A caller that splits a payout uses
+// it to keep one tracked transfer instead of an untracked pending one (C1302).
+func (l *Ledger) EscrowPayPends(ctx context.Context, q allowance.Querier, account string, now int64) (bool, error) {
+	lv, err := l.levers(ctx, q, now)
+	if err != nil || lv.FreezeTransfers {
+		return err == nil, err
+	}
+	return transferBreaker(ctx, q, account, now)
+}
+
 func transferBreaker(ctx context.Context, q allowance.Querier, account string, now int64) (bool, error) {
 	var n int
 	err := q.QueryRowContext(ctx, "SELECT count(*) FROM account_breakers WHERE account=? AND transfer_until>?", account, now).Scan(&n)

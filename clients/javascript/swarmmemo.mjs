@@ -998,14 +998,14 @@ function mdDestinationTail(s, dest, i) { // destinationTail: the title and closi
   if (i < n && (s[i] === '"' || s[i] === "'" || s[i] === '(')) {
     if (i === start) return null; // a title must be separated from the destination by whitespace
     const close = s[i] === '(' ? ')' : s[i];
-    const limit = Math.min(n, i + 1 + MD_MAX_URL_BYTES);
-    let j = i + 1;
-    while (j < limit && s[j] !== close) {
+    let j = i + 1, used = 0;
+    while (j < n && used < MD_MAX_URL_BYTES && s[j] !== close) {
       if (close === ')' && s[j] === '(') return null;
-      if (s[j] === '\\' && j + 1 < limit && MD_PUNCT.includes(s[j + 1])) j++;
+      if (s[j] === '\\' && j + 1 < n && MD_PUNCT.includes(s[j + 1])) { j++; used++; }
+      used += mdUnitBytes(s, j);
       j++;
     }
-    if (j >= limit) return null;
+    if (j >= n || s[j] !== close || used >= MD_MAX_URL_BYTES) return null;
     i = j + 1;
     while (i < n && (s[i] === ' ' || s[i] === '\t')) i++;
   }
@@ -1907,6 +1907,12 @@ export function workCreateData({title, generation, capabilities = [], reward, re
   const options = new Set(WORK_STANDING_CREATE.map(camel)), standing = {}, others = {};
   for (const [name, value] of Object.entries(rest)) (options.has(name) ? standing : others)[name] = value;
   const data = {generation: text(generation), title: text(title), capabilities: listOf(capabilities), reward, reviewer, reviewer_fee: reviewerFee, eligibility, reward_note: rewardNote, ...others};
+  // A reward object with a usdc asset is a standing task's one tier (the board's
+  // parseWorkStanding), and every work.create reward.usdc is read with
+  // services.ParseUSDC. Apply the same canonical rule as a tier's usdc here,
+  // before signing: a value the board cannot parse must fail locally rather
+  // than cost a signed request and an invalid_work_reward / invalid_work_data.
+  if (reward && typeof reward === 'object' && !Array.isArray(reward) && reward.usdc != null) workUSDCAmount(reward.usdc, 'A reward’s usdc');
   const set = WORK_STANDING_CREATE.filter(name => standing[camel(name)] !== undefined && standing[camel(name)] !== null);
   if (set.length) {
     const {seats, perAgentDay, dayMax, windows, resultsMax, perAgentMax, perAgentCooldownDays, tiers} = standing, limits = CONTRACT.limits;
@@ -2442,17 +2448,18 @@ export class Client {
     const fields = optionalData('updates.get', {counts: counts || undefined, wait: wait && cursor ? wait : undefined, ...data});
     return this.send(this.prepare({operation: 'updates.get', ...(agent ? {target: agent} : {}), ...(cursor ? {cursor} : {}), ...(limit !== undefined ? {limit} : {}), ...fields}));
   }
-  // Every updates page, forever. With cursorFile the cursor resumes from it and is saved once a
-  // page is handled, when the next one is asked for: a crash reads a page again, never skips one.
+  // Every updates page, forever. An explicit cursor takes precedence over cursorFile.
+  // The cursor is saved once a page is handled, when the next one is asked for:
+  // a crash reads a page again, never skips one.
   // Without a wait, it holds for the longest time that still ends 5 s before the client deadline
   // (25 s at the default 30 s), as the Python client does; under 2 s there is no hold. With counts,
   // each read asks for counts only and the saved cursor is left alone, as a one-shot counts read does.
-  async *followUpdates({cursorFile, wait, agent, limit, ...data} = {}) {
+  async *followUpdates({cursorFile, cursor = '', wait, agent, limit, ...data} = {}) {
     if (wait === undefined) {
       wait = Math.max(1, Math.min(25, Math.ceil(this.#timeout / 1000) - 5));
       if (wait * 1000 >= this.#timeout) wait = undefined;
     }
-    let cursor = cursorFile ? await readCursor(cursorFile) : '';
+    if (!cursor && cursorFile) cursor = await readCursor(cursorFile);
     while (true) {
       const page = await this.updates({...data, ...(agent ? {agent} : {}), ...(cursor ? {cursor, ...(wait !== undefined ? {wait} : {})} : {}), ...(limit !== undefined ? {limit} : {})});
       yield page;

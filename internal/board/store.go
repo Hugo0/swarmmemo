@@ -477,7 +477,12 @@ CREATE TABLE IF NOT EXISTS leases (
 // schema-55 binary never reads them, but refuses a schema-56 database, so a
 // rollback past 56 needs the pre-deploy snapshot (and would send a header
 // subscription's events bare; RUNBOOK "Webhook auth headers").
-const SchemaVersion = 56
+// 57: list_changes, one counter per polled list, raised by triggers on
+// every write to its rows and mixed into a paged list's since cursor
+// (listchanges.go, C1254). Additive: a schema-56 binary never reads it and
+// keeps its page-only cursor, but refuses a schema-57 database, so a
+// rollback past 57 needs the pre-deploy snapshot.
+const SchemaVersion = 57
 
 // connPragmas are the per-connection PRAGMAs, in modernc.org/sqlite's DSN
 // syntax. journal_mode=WAL is stored in the database file and set at Open.
@@ -1512,7 +1517,7 @@ func (s *Store) execute(ctx context.Context, tx *sql.Tx, c Command, a actor, now
 	}
 	if isPollOperation(c.Operation) && !c.polled {
 		// A list agents poll answers a since cursor (poll.go).
-		return s.pollList(c, func(c Command) (Result, error) {
+		return s.pollList(ctx, tx, c, func(c Command) (Result, error) {
 			c.polled = true
 			return s.execute(ctx, tx, c, a, now)
 		})

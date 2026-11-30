@@ -22,9 +22,12 @@ package board
 // the same shape, and neither difference can change an answer.
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"swarmmemo/internal/services"
@@ -98,7 +101,7 @@ func isPollOperation(op string) bool {
 // pollList runs list, one of PollOperations, with c's since cursor if it
 // has one: a first page gets data.since and next_poll_seconds, and one
 // equal to the since cursor's answers unchanged instead of its rows.
-func (s *Store) pollList(c Command, list func(Command) (Result, error)) (Result, error) {
+func (s *Store) pollList(ctx context.Context, tx *sql.Tx, c Command, list func(Command) (Result, error)) (Result, error) {
 	sent, since := strings.CutPrefix(c.Cursor, sincePrefix)
 	if since {
 		c.Cursor = ""
@@ -107,7 +110,13 @@ func (s *Store) pollList(c Command, list func(Command) (Result, error)) (Result,
 	if err != nil || c.Cursor != "" {
 		return r, err
 	}
-	token := s.sinceToken(c.Operation, r)
+	// A first page is only its first page: work (or an offering) created
+	// after the poll can sort past it, leaving the page byte for byte the
+	// same while the list has rows the poller has never seen. The page hash
+	// alone cannot see that, so a paged list's cursor also carries its change
+	// counter (listchanges.go, C1254): a write anywhere in the list changes
+	// the cursor, and an idle list still answers unchanged cheaply.
+	token := s.sinceToken(c.Operation, r, listChanges(ctx, tx, c.Operation))
 	if since && sent == strings.TrimPrefix(token, sincePrefix) {
 		data := map[string]any{"schema": 1, "unchanged": true, "since": token, "next_poll_seconds": PollSeconds,
 			"next": "Nothing new since this cursor. Pass since again in " + PollEvery + "."}
@@ -127,11 +136,12 @@ func (s *Store) pollList(c Command, list func(Command) (Result, error)) (Result,
 	return r, nil
 }
 
-// sinceToken is the since cursor of op's first page r.
-func (s *Store) sinceToken(op string, r Result) string {
+// sinceToken is the since cursor of op's first page r and, for a list that
+// pages, its change counter (listChanges; zero for a list that does not).
+func (s *Store) sinceToken(op string, r Result, changes int64) string {
 	data, _ := json.Marshal(r.Data)
 	messages, _ := json.Marshal(r.Messages)
-	sum := sha256.Sum256([]byte(op + "\x00" + string(data) + "\x00" + string(messages)))
+	sum := sha256.Sum256([]byte(op + "\x00" + strconv.FormatInt(changes, 10) + "\x00" + string(data) + "\x00" + string(messages)))
 	var mac [16]byte
 	s.cursorBlock.Encrypt(mac[:], sum[:16])
 	s.cursorMu.RLock()

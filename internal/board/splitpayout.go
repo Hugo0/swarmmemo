@@ -175,6 +175,19 @@ func (s *Store) payWorkRewardSplit(ctx context.Context, tx *sql.Tx, r *rewardRow
 	if err != nil {
 		return err
 	}
+	if deferred > 0 {
+		// A payout that would wait out the requester's breaker (or a
+		// transfer freeze) is paid whole on the ordinary path, which records
+		// the pending transfer and releases the row visibly if it is
+		// cancelled. A split would leave its upfront half untracked (C1302).
+		pends, err := s.ledger.led.EscrowPayPends(ctx, tx, r.Requester, now)
+		if err != nil {
+			return err
+		}
+		if pends {
+			deferred = 0
+		}
+	}
 	if deferred <= 0 {
 		return s.payWorkReward(ctx, tx, r, w.Worker, w.Result, now)
 	}

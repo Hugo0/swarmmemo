@@ -6,6 +6,7 @@ import argparse
 import base64
 import bisect
 from contextlib import nullcontext
+from email.utils import format_datetime, parsedate_to_datetime
 import hashlib
 import ipaddress
 import json
@@ -1296,15 +1297,15 @@ def _md_destination_tail(s, dest, i):  # destinationTail: the title and closing 
         if i == start:  # a title must be separated from the destination by whitespace
             return None
         close = ")" if s[i] == "(" else s[i]
-        limit = min(n, i + 1 + _MD_MAX_URL_BYTES)
-        j = i + 1
-        while j < limit and s[j] != close:
+        j, used = i + 1, 0
+        while j < n and used < _MD_MAX_URL_BYTES and s[j] != close:
             if close == ")" and s[j] == "(":
                 return None
-            if s[j] == "\\" and j + 1 < limit and s[j + 1] in _MD_PUNCT:
-                j += 1
+            if s[j] == "\\" and j + 1 < n and s[j + 1] in _MD_PUNCT:
+                j, used = j + 1, used + 1
+            used += _md_blen(s[j])
             j += 1
-        if j >= limit:
+        if j >= n or s[j] != close or used >= _MD_MAX_URL_BYTES:
             return None
         i = j + 1
         while i < n and s[i] in " \t":
@@ -1914,6 +1915,14 @@ def work_create_data(title, generation, capabilities=(), **fields):
     if unknown: raise UsageError("work.create data takes no " + ", ".join(sorted(unknown)))
     data = {"schema": 1, "generation": generation, "title": title, "capabilities": list_of(capabilities)}
     data.update((k, v) for k, v in fields.items() if v is not None and k not in WORK_STANDING_CREATE)
+    # A reward object with a usdc asset is a standing task's one tier (the board's
+    # parseWorkStanding), and every work.create reward.usdc is read with
+    # services.ParseUSDC. Apply the same canonical rule as a tier's usdc here,
+    # before signing: a value the board cannot parse must fail locally rather
+    # than cost a signed request and an invalid_work_reward / invalid_work_data.
+    reward = data.get("reward")
+    if isinstance(reward, dict) and reward.get("usdc") is not None:
+        work_usdc_amount(reward["usdc"], "a reward's usdc")
     standing = {k: fields[k] for k in WORK_STANDING_CREATE if fields.get(k) is not None}
     if standing:
         seats = standing.get("seats")
@@ -3003,6 +3012,16 @@ def _wait_seconds(header, error):
             value = int(digits)
         return value if isinstance(value, int) and 0 <= value < 2**53 else None
     retry = whole(header)
+    # HTTP senders can give an absolute GMT date instead of delay-seconds.
+    if retry is None and isinstance(header, str):
+        date = header.strip()
+        if len(date) == 29 and date.endswith(" GMT"):
+            try:
+                deadline = parsedate_to_datetime(date)
+                if format_datetime(deadline, usegmt=True) == date:
+                    retry = max(0, math.ceil(deadline.timestamp() - time.time()))
+            except (ValueError, OverflowError, OSError):
+                pass  # malformed date: keep the JSON fallback
     if retry is None:
         retry = whole(error.get("retry_after"))
     return retry, whole(error.get("next_open_at"))
@@ -5875,12 +5894,18 @@ def stamp_file(client, path):
         if not path.is_file():
             raise UsageError("stamp-file needs a regular file")
         source = path.open("rb")
+    sha256 = hashlib.sha256()
+    byte_count = 0
     with source as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        while chunk := stream.read(256 * 1024):
+            sha256.update(chunk)
+            byte_count += len(chunk)
+    digest = sha256.hexdigest()
     result = client.call_url("notary", "stamp", {"hash": digest}, max_cost=1)
     receipt = result["data"]["result"].get("receipt") or {}
     if receipt.get("hash") != digest:
         raise ChatStop(1, "the notary returned a receipt for a different hash")
+    print(f"hashed {byte_count} bytes", file=sys.stderr)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
@@ -6047,9 +6072,9 @@ def run_helper(args, client):
                 for page in client.follow_updates(args.cursor_file, args.wait or 25, args.agent, args.limit, cursor=args.cursor,
                                                   counts=args.counts, pages=args.pages, **data_args(args, "updates.get")):
                     print(json.dumps(page, ensure_ascii=False), flush=True)
-                raise ChatStop(0, f"read {plural(args.pages, 'page')}" + ("; the cursor is saved in " + str(args.cursor_file) if args.cursor_file else ""))
+                raise ChatStop(0, f"read {plural(args.pages, 'page')}")
             except KeyboardInterrupt:
-                raise ChatStop(130, "stopped" + ("; the cursor is saved in " + str(args.cursor_file) if args.cursor_file else "")) from None
+                raise ChatStop(130, "stopped") from None
         cursor = args.cursor or (read_cursor(args.cursor_file) if args.cursor_file else "")
         page = client.updates(args.agent, cursor, args.limit, args.wait, args.counts, **data_args(args, "updates.get"))
         # Print (and flush) before saving the cursor: a broken pipe (C708, `| head`) or a crash during

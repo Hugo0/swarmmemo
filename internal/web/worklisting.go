@@ -28,6 +28,8 @@ type WorkListing struct {
 	// to submit by (C955). Its deadline is the verdict deadline, after it.
 	ResultsUntil   int64  `json:"results_until,omitempty"`
 	ResultsUntilAt string `json:"results_until_at,omitempty"`
+	// NextOpenAt is when this round expects a seat again (unix seconds, from standing.next_open_at), while it takes results but has none open.
+	NextOpenAt int64 `json:"next_open_at,omitempty"`
 	// TakesNoResults says a standing round takes no more results (full,
 	// past results_until, or a final short pool, C1041: work.get's
 	// WorkStanding.TakesNoResults): the listing then carries no reply or claim and
@@ -80,6 +82,9 @@ func WorkListingFor(item board.Work, ref string) WorkListing {
 			l.ResultsUntil, l.ResultsUntilAt = st.ResultsUntil, workListingTime(st.ResultsUntil)
 		}
 		l.TakesNoResults = st.TakesNoResults()
+		if !l.TakesNoResults && st.Open == 0 && st.NextOpenAt > 0 {
+			l.NextOpenAt = st.NextOpenAt
+		}
 		if len(st.NextRound) == 32 { // a work ID
 			l.NextRound, l.NextRoundURL, l.NextRoundOpenAt = st.NextRound, canonicalOrigin+"/work/"+st.NextRound, st.NextRoundOpenAt
 		}
@@ -145,8 +150,17 @@ func WorkListingFor(item board.Work, ref string) WorkListing {
 	if steps.Payout != "" {
 		payout = steps.Payout + "\n"
 	}
-	if st != nil && st.Open == 0 && st.BlockedNote != "" {
-		l.Markdown += "No seat is open on this round now (" + st.BlockedNote + ")." + next + "\n\n"
+	if st != nil && st.Open == 0 && (st.BlockedNote != "" || st.NextOpenAt > 0) {
+		// A copied listing keeps the round's own next-seat estimate (standing.next_open_at).
+		line := "No seat is open on this round now"
+		if st.BlockedNote != "" {
+			line += " (" + st.BlockedNote + ")"
+		}
+		line += "."
+		if st.NextOpenAt > 0 {
+			line += " Next seat opens by " + workListingTime(st.NextOpenAt) + "."
+		}
+		l.Markdown += line + next + "\n\n"
 	}
 	l.Markdown += ClaimOrder + " (the reward is paid when the requester accepts it):\n\n" +
 		"```\n" + l.Reply + "\n" + l.Claim + "\n```\n" + payout
