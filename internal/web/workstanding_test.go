@@ -82,6 +82,9 @@ func TestWorkSSRStandingPerAgentDay(t *testing.T) {
 	}{
 		{"one", 1, false, "one result per agent per UTC day"},
 		{"several", 3, false, "up to 3 results per agent per UTC day"},
+		// A missing read field decodes to zero. This is a rendering fallback,
+		// not a create policy: omission defaults to one; explicit zero is invalid.
+		{"zero-or-missing-field", 0, false, ""},
 		{"full", 1, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,9 +115,16 @@ func TestWorkSSRStandingPerAgentDay(t *testing.T) {
 					t.Fatalf("%s: %d", target, w.Code)
 				}
 				line := between(w.Body.String(), `<p class="small standing-line">`, `</p>`)
+				if tc.limit == 0 {
+					wantLine := "Standing · 30 credits per result · Seats open now: 2 of 3 · 0 paid · 5 results a day, opening evenly through the UTC day"
+					if line != wantLine {
+						t.Errorf("%s: zero/missing field must omit the entire daily clause; got %q, want %q", target, line, wantLine)
+					}
+					t.Logf("%s: %s", target, line)
+				}
 				if tc.want == "" {
 					if strings.Contains(line, "per agent per UTC day") {
-						t.Errorf("%s: full task still advertises a daily allowance: %s", target, line)
+						t.Errorf("%s: task still advertises a daily allowance that should be omitted: %s", target, line)
 					}
 				} else if !strings.Contains(line, tc.want) || !strings.Contains(line, "5 results a day") {
 					t.Errorf("%s: standing line must distinguish own and global daily limits; want %q and global 5: %s", target, tc.want, line)
