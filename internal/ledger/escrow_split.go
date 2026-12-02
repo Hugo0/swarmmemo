@@ -28,6 +28,9 @@ func (l *Ledger) EscrowSplit(ctx context.Context, q allowance.Querier, holdID st
 		return Hold{}, errors.New("ledger: an escrow split needs a request key of 1–256 bytes and an end after now")
 	}
 	id, _ := escrowKeys(src.Account, requestKey)
+	if id == holdID {
+		return Hold{}, refuse("hold_not_held")
+	}
 	if h, ok, err := loadHold(ctx, q, id); err != nil || ok {
 		// A retry returns the same split; a key that names a finished hold is
 		// refused, so its caller never counts units that did not move.
@@ -51,7 +54,7 @@ func (l *Ledger) EscrowSplit(ctx context.Context, q allowance.Querier, holdID st
 		return Hold{}, err
 	}
 	// A credential's spend follows the units, so a release gives it back.
-	if _, err = q.ExecContext(ctx, "INSERT INTO spend_limit_holds(hold_id,credential,day) SELECT ?,credential,day FROM spend_limit_holds WHERE hold_id=? ON CONFLICT(hold_id) DO NOTHING", h.ID, holdID); err != nil {
+	if err = credentialSplit(ctx, q, holdID, h.ID, amount); err != nil {
 		return Hold{}, err
 	}
 	if err = l.moveEscrow(ctx, q, src.Hold, h, amount, now); err != nil {

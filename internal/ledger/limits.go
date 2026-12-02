@@ -312,3 +312,33 @@ func credentialJoin(ctx context.Context, q allowance.Querier, src, dst string, u
 	}
 	return nil
 }
+
+// credentialSplit carries the credential spend of units carved out of src into
+// dst (an escrow split): dst inherits src's own credential row, and up to units
+// of any joined spend_limit_hold_shares move from src to dst so releasing dst
+// returns those units to the credential and day that spent them without
+// leaving phantom shares on src.
+func credentialSplit(ctx context.Context, q allowance.Querier, src, dst string, units int64) error {
+	if _, err := q.ExecContext(ctx, "INSERT INTO spend_limit_holds(hold_id,credential,day) SELECT ?,credential,day FROM spend_limit_holds WHERE hold_id=? ON CONFLICT(hold_id) DO NOTHING", dst, src); err != nil {
+		return err
+	}
+	shares, err := holdShares(ctx, q, src)
+	if err != nil {
+		return err
+	}
+	left := units
+	for _, sh := range shares {
+		if left <= 0 {
+			break
+		}
+		n := min(sh.units, left)
+		if _, err = q.ExecContext(ctx, "UPDATE spend_limit_hold_shares SET units=units-? WHERE hold_id=? AND credential=? AND day=?", n, src, sh.credential, sh.day); err != nil {
+			return err
+		}
+		if _, err = q.ExecContext(ctx, "INSERT INTO spend_limit_hold_shares(hold_id,credential,day,units) VALUES(?,?,?,?) ON CONFLICT(hold_id,credential,day) DO UPDATE SET units=units+excluded.units", dst, sh.credential, sh.day, n); err != nil {
+			return err
+		}
+		left -= n
+	}
+	return nil
+}
