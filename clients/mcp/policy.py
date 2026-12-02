@@ -140,7 +140,7 @@ def load_profile(path) -> Profile:
             or len(set(operations)) != len(operations)):
         raise BridgeError("invalid_profile")
     payout = value.get("payout_address")
-    if payout is not None and (not isinstance(payout, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", payout)):
+    if payout is not None and not memo.evm_address_ok(payout):
         raise BridgeError("invalid_profile")
     state = protected_path(value["state_dir"], directory=True)
     key_path = protected_path(value["key_path"]) if mode == "scoped-send" else None

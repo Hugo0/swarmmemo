@@ -200,6 +200,7 @@ def arguments_checked(profile, action, args):
         # A worker key never redirects its parent's USDC: payout_address only when
         # the grant (and so the profile) pins it, and then exactly that address.
         if "payout_address" in args:
+            if not memo.evm_address_ok(args["payout_address"]): raise BridgeError("invalid_arguments")
             if profile.payout_address is None: raise BridgeError("delegation_payout_unpinned")
             if args["payout_address"].lower() != profile.payout_address.lower(): raise BridgeError("delegation_payout_mismatch")
     if action == "read_work" and "cursor" in args and not args.get("history", False): raise BridgeError("invalid_arguments")

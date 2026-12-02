@@ -364,10 +364,12 @@ class OperationTests(unittest.TestCase):
         # C380: a worker key never redirects its parent's USDC; it signs payout_address only
         # when the grant (and so the profile) pins it, and then exactly that address.
         payout = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"  # a valid EIP-55 address (C484)
+        bad_checksum = payout[:-1] + "D"  # flipped final hex letter breaks EIP-55 checksum
+        zero_address = "0x" + "0" * 40
         base = {"work_id": "b" * 32, "generation": "a" * 32, "payout_address": payout}
         with self.assertRaisesRegex(BridgeError, "delegation_payout_unpinned"):
             op.dispatch(self.profile, "stage_work", {"intent_id": "unpinned", "action": "claim", **base, "ttl": 60})
-        for bad in ("0x" + "a" * 39, 7, ""):
+        for bad in ("0x" + "a" * 39, 7, "", zero_address, bad_checksum):
             with self.subTest(pin=bad), self.assertRaisesRegex(BridgeError, "invalid_profile"):
                 self.value["payout_address"] = bad; self.load()
         self.value["payout_address"] = payout.lower(); self.profile = self.load()
@@ -378,7 +380,9 @@ class OperationTests(unittest.TestCase):
             stored = op._queue(self.profile).inspect("paid-" + action, sensitive=True)["intent"]
             self.assertEqual(json.loads(stored["data"]), {"schema": 1, "generation": "a" * 32, "payout_address": payout})
         for action, fields, address in (("renew", {"ttl": 60, "fence": 1}, payout), ("claim", {"ttl": 60}, "0x" + "a" * 39), ("claim", {"ttl": 60}, "a" * 42),
-                                        ("submit", {"fence": 1, "result_id": "c" * 32}, "0x" + "g" * 40), ("claim", {"ttl": 60}, "0x" + "a" * 40 + "\n")):
+                                        ("submit", {"fence": 1, "result_id": "c" * 32}, "0x" + "g" * 40), ("claim", {"ttl": 60}, "0x" + "a" * 40 + "\n"),
+                                        ("claim", {"ttl": 60}, zero_address), ("claim", {"ttl": 60}, bad_checksum),
+                                        ("submit", {"fence": 1, "result_id": "c" * 32}, bad_checksum)):
             with self.subTest(action=action, address=address), self.assertRaisesRegex(BridgeError, "invalid_arguments"):
                 op.dispatch(self.profile, "stage_work", {"intent_id": "bad", "action": action, **base, "payout_address": address, **fields})
         op.dispatch(self.profile, "stage_work", {"intent_id": "plain", "action": "claim", "work_id": "b" * 32, "generation": "a" * 32, "ttl": 60})
