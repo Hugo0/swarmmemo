@@ -60,6 +60,21 @@ func TestWorkListingJSONNextOpenAt(t *testing.T) {
 	}
 }
 
+func TestWorkListingOnStandingResult(t *testing.T) {
+	parent, child := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	for _, state := range []string{"queued", "submitted"} {
+		item := board.Work{ID: child, State: state, StandingID: parent}
+		s := New(&workListingTestService{item: item}, nil, Config{ServiceID: "swarmmemo.com"})
+		for _, format := range []string{"json", "md"} {
+			response := makeRequest(s, "GET", "/api/work/"+child+"/listing?format="+format, "", "")
+			if response.Code != 409 || !strings.Contains(response.Body.String(), `"work_state_conflict"`) ||
+				!strings.Contains(response.Body.String(), "/work/"+parent) {
+				t.Errorf("%s %s: got %d, want a conflict pointing to the standing task", state, format, response.Code)
+			}
+		}
+	}
+}
+
 // GET /api/work/ID/listing (C716): JSON by default, Markdown on request,
 // a valid ref in the URL, and the normal errors for closed, private and
 // missing work.

@@ -83,8 +83,8 @@ func (s *Server) workListingRoute(w http.ResponseWriter, r *http.Request) bool {
 		writeError(w, &board.Error{Status: 404, Code: "not_found", Message: "No such work, or it is in a room you cannot read."})
 		return true
 	}
-	if web.WorkListingClosed(item.State) {
-		writeError(w, &board.Error{Status: 409, Code: "work_state_conflict", Message: "This task is " + item.State + ": it takes no more results, so it has no listing. Open tasks: /api/works."})
+	if reason := web.WorkListingRefusal(&item); reason != "" {
+		writeError(w, &board.Error{Status: 409, Code: "work_state_conflict", Message: reason})
 		return true
 	}
 	ref, _ := r.Context().Value(workListingRefKey{}).(string)

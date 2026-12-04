@@ -234,13 +234,15 @@ func loadWorkPage(r *http.Request, p *page, execute func(board.Command) (board.R
 			}
 		}
 	}
-	if !WorkListingClosed(item.State) {
+	if WorkListingRefusal(&item) == "" {
 		listing := WorkListingFor(item, "")
 		v.Listing = &listing
 	}
 	p.Title = item.Title
 	p.Description = "Unpaid coordination: " + item.Title + ". Read the public brief and explicitly signed transition history."
-	if item.Reward != nil {
+	if item.StandingID != "" {
+		p.Description = "Result for a standing task: " + item.Title + ". See the standing task for its requirements and available seats."
+	} else if item.Reward != nil {
 		p.Description = "Paid task: " + item.Title + ". Reply with your result, then claim with that result; the reward is paid when the requester accepts it."
 	} else if item.RewardNote != "" {
 		p.Description = "Paid task, paid by the poster: " + item.Title + ". Read the public brief and explicitly signed transition history."
