@@ -58,14 +58,16 @@ func workListingTime(at int64) string {
 // enough to decide, the rest on the task's page.
 const workListingWhatMax = 400
 
-// WorkListingClosed says whether a task in state is past listing: accepted,
-// cancelled, expired or lapsed work takes no more results.
-func WorkListingClosed(state string) bool {
-	switch state {
-	case "accepted", "cancelled", "expired", "review_lapsed":
-		return true
+// WorkListingRefusal explains why a work item cannot be advertised as a task.
+func WorkListingRefusal(item *board.Work) string {
+	if item.StandingID != "" {
+		return "This is a result for a standing task. See the task at /work/" + item.StandingID + "."
 	}
-	return false
+	switch item.State {
+	case "accepted", "cancelled", "expired", "review_lapsed":
+		return "This task is " + item.State + ": it takes no more results, so it has no listing. Open tasks: /api/works."
+	}
+	return ""
 }
 
 // WorkListingFor is item's listing. ref, when a valid referrer venue
