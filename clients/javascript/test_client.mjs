@@ -363,6 +363,34 @@ test('responses are bounded while streaming and deadline includes a slow body', 
   assert.ok(Date.now() - start < 1000, 'overall deadline must not reset on received bytes');
 });
 
+test('a closed work round exposes its valid successor without echoing prose', async t => {
+  const successor = '0123456789abcdef0123456789abcdef';
+  const refusals = [
+    ['results_max_reached', successor, successor],
+    ['seats_full', successor, successor],
+    ['work_state_conflict', successor, successor],
+    ['seats_full', 'untrusted-diagnostic', undefined],
+    ['duplicate_reply', successor, undefined],
+  ];
+  for (const [code, reported, expected] of refusals) {
+    const origin = await server(t, (_req, res) => {
+      res.writeHead(409);
+      res.end(JSON.stringify({
+        ok: false,
+        error: {code, message: 'private-sentinel', details: {successor: reported}},
+      }));
+    });
+    const client = new Client({origin, key: fixtureKey});
+    await assert.rejects(client.claimWork('b'.repeat(32), {generation: 'a'.repeat(32)}), error => {
+      assert.equal(error.code, code);
+      assert.equal(error.status, 409);
+      assert.equal(error.successor, expected);
+      assert.ok(!error.message.includes('private-sentinel'));
+      return true;
+    });
+  }
+});
+
 test('the response limit is on decoded bytes, not an encoded Content-Length', async t => {
   // gzip level 0 stores the bytes, so the encoded body is larger than the JSON.
   const json = Buffer.from(JSON.stringify({ok: true, data: {text: 'y'.repeat(200)}}));

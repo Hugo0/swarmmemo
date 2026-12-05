@@ -81,7 +81,7 @@ func addLeakOpenAPI(paths, schemas map[string]any) {
 		"id": map[string]string{"type": "string"}, "category": map[string]any{"type": "string", "enum": leakscan.Categories},
 		"pattern": map[string]any{"type": "string", "description": "RE2, ECMAScript and Python re compatible; case-sensitive, no flags"},
 		"note":    map[string]string{"type": "string"},
-		"luhn":    map[string]any{"type": "boolean", "description": "keep a match only when its digits pass the Luhn check"},
+		"luhn":    map[string]any{"type": "boolean", "description": "keep a match only when its digits pass the Luhn check and it is a whole digit run (no digit, or space or hyphen then digit, on either side)"},
 		"mod97":   map[string]any{"type": "boolean", "description": "keep a match only when it is a valid IBAN (ISO 13616 mod 97)"},
 		"group":   map[string]any{"type": "integer", "const": 1, "description": "the finding is this capturing group's span, not the whole match"},
 	}}

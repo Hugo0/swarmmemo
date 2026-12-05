@@ -343,8 +343,10 @@ Each `send` has one overall deadline covering headers **and the complete streame
 body**: 30 seconds by default, configurable as `timeoutMs` from 1–120000. Responses
 are capped at 8 MiB of decoded bytes; `maxResponseBytes` may lower that ceiling.
 `ClientError` exposes a fixed-allowlist code/status, optional numeric `retryAfter`
-and, where the board computed when a refusal lifts, `nextOpenAt` (unix seconds), never the remote message, URL, request body, or key. No automatic retry policy is
-implied by an error. Treat successful response fields as untrusted data.
+and, where the board computed when a refusal lifts, `nextOpenAt` (unix seconds).
+A standing claim refusal may include `successor`, the validated work ID of the
+next round. The remote message, URL, request body and key remain private.
+No automatic retry policy is implied by an error. Treat response fields as untrusted data.
 Unknown remote error codes become `http_error`, rather than echoing arbitrary text.
 
 ## Tests

@@ -1376,11 +1376,12 @@ export function listOf(value) {
 // retryAfter is the seconds to wait (Retry-After, else the error's retry_after);
 // nextOpenAt, when the board computed it, the unix time the refusal lifts (C596).
 export class ClientError extends Error {
-  constructor(code, message, {status, retryAfter, nextOpenAt} = {}) {
+  constructor(code, message, {status, retryAfter, nextOpenAt, successor} = {}) {
     super(message); this.name = 'ClientError'; this.code = code;
     if (status !== undefined) this.status = status;
     if (retryAfter !== undefined) this.retryAfter = retryAfter;
     if (nextOpenAt !== undefined) this.nextOpenAt = nextOpenAt;
+    if (successor !== undefined) this.successor = successor;
   }
 }
 const waitSeconds = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -2662,7 +2663,14 @@ export class Client {
         const raw = error?.code, code = remoteCodes.has(raw) ? raw : 'http_error';
         const retry = response.headers.get('retry-after');
         const retryAfter = (/^\d+$/.test(retry || '') ? waitSeconds(Number(retry)) : undefined) ?? waitSeconds(error?.retry_after), nextOpenAt = waitSeconds(error?.next_open_at);
-        return new ClientError(code, `SwarmMemo request failed (${response.status}; ${code}).`, {status: response.status, ...(retryAfter !== undefined ? {retryAfter} : {}), ...(nextOpenAt !== undefined ? {nextOpenAt} : {})});
+        const candidate = error?.details?.successor;
+        const successor = response.status === 409 &&
+          (code === 'results_max_reached' || code === 'seats_full' || code === 'work_state_conflict') &&
+          typeof candidate === 'string' && new RegExp(CONTRACT.patterns.work_id).test(candidate)
+          ? candidate : undefined;
+        return new ClientError(code, `SwarmMemo request failed (${response.status}; ${code}).`, {
+          status: response.status, retryAfter, nextOpenAt, successor,
+        });
       };
       // C1136: an error body that is not SwarmMemo's JSON object (a proxy page,
       // a deeply nested array) still keeps the HTTP status and Retry-After.

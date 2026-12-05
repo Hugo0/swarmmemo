@@ -23,6 +23,19 @@ def run_cli(argv, response):
 
 
 class WorkUSDCFilterTests(unittest.TestCase):
+    def test_reward_label_includes_nonvoid_usdc(self):
+        credits = {"amount": 3000, "unit": "credit"}
+        cases = [
+            ({"reward_usdc": {"amount": "0.05", "state": "paid"}}, "0.05 USDC"),
+            ({"reward": credits, "reward_usdc": {"amount": "0.2", "state": "promised"}}, "3000 credit + 0.2 USDC"),
+            ({"reward_usdc": {"amount": "0.4", "up_to": True}}, "up to 0.4 USDC"),
+            ({"reward": credits, "reward_usdc": {"amount": "0.2", "state": "void"}}, "3000 credit"),
+            ({"reward_usdc": {"amount": "0"}}, None),
+        ]
+        for row, expected in cases:
+            with self.subTest(row=row):
+                self.assertEqual(memo.work_reward_label(row), expected)
+
     def test_cli_keeps_usdc_and_standing_tiers_and_sends_no_new_field(self):
         fixture = Path(__file__).resolve().parents[2] / "testdata" / "work_usdc_cursor.json"
         cases = json.loads(fixture.read_text(encoding="utf-8"))

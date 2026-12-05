@@ -848,6 +848,20 @@ class LiveChatTests(unittest.TestCase):
         out = self.ok("alice", "send", room, "-", stdin="the plan, for bob")
         self.assertIn("to key epoch 2", out)
         self.assertIn("the plan, for bob", self.ok("bob", "read", room))
+        # C1355: a state directory without the published key (a wrong --home)
+        # fails closed; nothing replaces the key bob pinned until init --new.
+        kid = self.api("alice").command("agent.get", target=self.fp("alice"))["agent"]["seal_key"]["kid"]
+        held = self.work / "alice" / ".swarmmemo" / "seal" / (self.fp("alice") + ".json")
+        aside = held.with_suffix(".aside")
+        held.rename(aside)
+        for argv in (("send", room, "-"), ("seal-key", "init")):
+            code, out, err = self.cli("alice", *argv, stdin="wrong home")
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("does not hold it", err)
+            self.assertIn("--home", err)
+        self.assertEqual(self.api("alice").command("agent.get", target=self.fp("alice"))["agent"]["seal_key"]["kid"], kid)
+        self.assertNotIn("wrong home", self.ok("bob", "read", room))
+        aside.rename(held)
         # Carol joins: a new epoch she can read, and nothing from before.
         code = shlex.split(re.search(r"(python3 swarmmemo\.py .*chat join .*)", self.ok("alice", "invite", room, "--for", self.fp("carol"))).group(1))[-1]
         out = self.ok("carol", "join", code)

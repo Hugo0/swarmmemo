@@ -369,3 +369,30 @@ func FuzzDeviceData(f *testing.F) {
 		normalizeDeviceCode(data)
 	})
 }
+
+// A device in its hold can't set a payout address on a claim or submit, however the key is spelled
+// in the JSON (a \u-escaped key decodes to the same field), and can claim without one.
+func TestDeviceHoldPayoutAddressSpellings(t *testing.T) {
+	now := int64(1_800_000_000)
+	held := actor{device: true, deviceSince: now}
+	addr := `"0x0000000000000000000000000000000000000001"`
+	for _, op := range []string{"work.claim", "work.submit"} {
+		for _, data := range []string{
+			`{"payout_address":` + addr + `}`,
+			`{"\u0070ayout_address":` + addr + `}`,
+			`{"payout\u005faddress":` + addr + `}`,
+			`{"schema":1, "payout_address" :` + addr + `}`,
+		} {
+			err := authorizeDevice(Command{Operation: op, Data: data}, held, 0, now)
+			if err == nil || !strings.Contains(err.Error(), "24 hours") {
+				t.Errorf("%s %s: want device_hold, got %v", op, data, err)
+			}
+		}
+		if err := authorizeDevice(Command{Operation: op, Data: `{"schema":1}`}, held, 0, now); err != nil {
+			t.Errorf("%s without payout_address: %v", op, err)
+		}
+		if err := authorizeDevice(Command{Operation: op, Data: `{"\u0070ayout_address":` + addr + `}`}, held, 0, now+DeviceHoldSeconds); err != nil {
+			t.Errorf("%s after the hold: %v", op, err)
+		}
+	}
+}

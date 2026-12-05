@@ -75,7 +75,9 @@ func TestEmbedScript(t *testing.T) {
 	// module (browser-key.js, C546) replaced the widget's own key code. 15 KiB,
 	// the first widget's own bound, since the chord hint beside Post (memo-core.js
 	// sendHint, C849): without it people sent cut-off comments with Shift+Enter.
-	if compressed.Len() >= 15*1024 {
+	// 15.5 KiB since Newest and Top page down from the newest comment, data-sort
+	// and the Full room link (C1341): a 130-comment page hid its newest ones.
+	if compressed.Len() >= 15*1024+512 {
 		t.Fatalf("widget exceeds gzip budget: %d", compressed.Len())
 	}
 	t.Logf("widget: %d bytes, %d gzipped", w.Body.Len(), compressed.Len())

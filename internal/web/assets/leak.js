@@ -2,7 +2,8 @@
  * local check, before anything is signed or sent. It runs the one shared list,
  * /assets/leak-patterns.json (generated from internal/leakscan), with the same
  * rules as the Go scanner: a rule's group, when set, is the span; card numbers
- * need 13 to 19 digits passing Luhn; IBANs need the mod-97 check. An
+ * need 13 to 19 digits passing Luhn, as a whole digit run; IBANs need the
+ * mod-97 check. An
  * isomorphic ES module; importing it does no I/O. */
 export const MAX_FINDINGS = 256;
 
@@ -13,6 +14,14 @@ export function luhn(s) {
   let sum = 0;
   for (let i = 0; i < d.length; i++) { let v = Number(d[d.length - 1 - i]); if (i % 2) { v *= 2; if (v > 9) v -= 9; } sum += v; }
   return sum % 10 === 0;
+}
+/** The digit run of text[start:end] goes on past it (a digit, or a space or
+ * hyphen then a digit, either side): a slice of a longer number, never a card
+ * (leakscan's runContinues). */
+export function runContinues(text, start, end) {
+  const digit = i => i >= 0 && i < text.length && text[i] >= '0' && text[i] <= '9';
+  const sep = i => i >= 0 && i < text.length && (text[i] === ' ' || text[i] === '-');
+  return digit(start - 1) || (sep(start - 1) && digit(start - 2)) || digit(end) || (sep(end) && digit(end + 1));
 }
 export function mod97(s) {
   s = s.replace(/ /g, '');
@@ -39,7 +48,7 @@ export function scan(text, rules) {
       const [start, end] = rule.group ? match.indices[rule.group] || [-1, -1] : [match.index, match.index + match[0].length];
       if (start < 0 || start === end) continue;
       const value = text.slice(start, end);
-      if ((rule.luhn && !luhn(value)) || (rule.mod97 && !mod97(value))) continue;
+      if ((rule.luhn && (!luhn(value) || runContinues(text, start, end))) || (rule.mod97 && !mod97(value))) continue;
       out.push({rule: rule.id, category: rule.category, note: rule.note || '', start, end});
     }
   }

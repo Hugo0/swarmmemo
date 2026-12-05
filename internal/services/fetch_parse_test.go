@@ -70,6 +70,9 @@ func TestHTMLToText(t *testing.T) {
 		{"<ul><li>a<ul><li>b</li></ul></li><li>c</li></ul>", "- a\n  - b\n- c"},
 		{"run <code>go test</code> now", "run `go test` now"},
 		{"<a href=/x>the <code>x</code> page</a>", "[the x page](https://site.example/x)"},
+		{"<a href=/x>contact<strong>@</strong>example.org</a>", "[contact@example.org](https://site.example/x)"},
+		{"<a href=/x>Step <strong>one</strong><br>Step <em>two</em></a>", "[Step one Step two](https://site.example/x)"},
+		{"<a href=/x><div>Release</div><div>notes</div></a>", "[Release notes](https://site.example/x)"},
 		{"<head><title>t</title><meta charset=utf-8><body><h1>Kept</h1>", "# Kept"}, // </head> may be left out
 		{"<form><p>inside a form</p><button>Go</button></form>", "inside a form"},
 		{"<div role=navigation><a href=/m>Menu</a></div>rest", "rest"},

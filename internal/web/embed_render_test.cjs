@@ -24,18 +24,18 @@ class Node {
   scrollIntoView() {}
 }
 
-function mount(messages) {
+function mount(messages, {dataset = {}, serve} = {}) {
   const body = new Node('body');
   const script = new Node('script');
   script.src = 'http://127.0.0.1:9/embed/v1.js';
-  Object.assign(script.dataset, {room: 'blog', page: 'post'});
+  Object.assign(script.dataset, {room: 'blog', page: 'post'}, dataset);
   body.append(script);
   let requests = 0;
   const sandbox = {
     document: {currentScript: script, createElement: t => new Node(t), createElementNS: (_, t) => new Node(t), querySelector: () => null},
     CSS: {supports: () => true},
     localStorage: {getItem: () => null, setItem() {}},
-    fetch: async () => { requests++; return {ok: true, status: 200, headers: {get: () => null}, json: async () => ({ok: true, messages, data: {has_more: false}})}; },
+    fetch: async url => { requests++; const body = serve ? serve(new URL(url).searchParams) : {messages, data: {has_more: false}}; return {ok: true, status: 200, headers: {get: () => null}, json: async () => ({ok: true, ...body})}; },
     crypto: globalThis.crypto, AbortSignal, TextEncoder, btoa, atob, URL, URLSearchParams, setTimeout, Date, Math, Error, Map, Set, JSON, Promise, Array, Object, String, Uint8Array,
     navigator: {}, location: {origin: 'https://blog.test', href: 'https://blog.test/post', hash: ''},
   };
@@ -151,5 +151,35 @@ function depthOf(node) { let max = 0; for (const c of node.children) max = Math.
   assert.equal(tomb.children.find(c => c.className === 'body removed').textContent, 'This comment was removed.');
   assert.equal(rroot.querySelectorAll('h2')[0].textContent, '1 comment', 'removed comments are not counted');
   assert.equal(rroot.querySelectorAll('details').length, 0, 'readers get no removed list');
-  console.log('PASS: ' + n + '-reply chain rendered in ' + elapsed + 'ms at DOM depth ' + depthOf(root) + '; count, heart state, sort, work lines, bylines, delegated principals and removed comments.');
+  // C1341: data-sort="newest" reads from the newest end and Load more pages
+  // backwards (older_cursor); a reply fetched before its root attaches once the
+  // root loads; the count says N+ until nothing older remains.
+  const seen = [];
+  const msg = (id, seq, reply_to = '') => ({id, sequence: seq, created_at: 1e9 + seq, text: id, handle: 'h' + id, reply_to, votes: {up: 0}});
+  const pages = {'': {messages: [msg('e', 5), msg('d', 4, 'a')], older_cursor: 'o1'}, o1: {messages: [msg('c', 3), msg('b', 2)], older_cursor: 'o2'}, o2: {messages: [msg('a', 1)]}};
+  const newest = mount([], {dataset: {sort: 'newest'}, serve: q => { seen.push(q.toString()); return {...pages[q.get('older') || ''], data: {has_more: true}}; }});
+  await newest.done();
+  const nroot = newest.body.children[1].shadowRoot;
+  const ntops = () => nroot.querySelectorAll('article').filter(a => a.parent.parent?.tagName === 'section').map(a => a.dataset.id);
+  assert.ok(!seen[0].includes('cursor='), 'Newest starts at the newest end, not cursor=start: ' + seen[0]);
+  assert.deepEqual(ntops(), ['e', 'd'], 'newest first; the orphan reply shows until its root loads');
+  assert.equal(nroot.querySelectorAll('h2')[0].textContent, '2+ comments');
+  assert.equal(nroot.querySelectorAll('button').find(b => b.className === 'more').hidden, false);
+  assert.equal(nroot.querySelectorAll('button').find(b => b.textContent === 'Newest').getAttribute('aria-pressed'), 'true');
+  const loadMore = () => nroot.querySelectorAll('button').find(b => b.className === 'more').onclick();
+  await loadMore(); assert.match(seen[1], /older=o1/);
+  assert.deepEqual(ntops(), ['e', 'd', 'c', 'b']);
+  await loadMore(); assert.match(seen[2], /older=o2/);
+  assert.deepEqual(ntops(), ['e', 'c', 'b', 'a'], 'the reply attached under its root');
+  assert.equal(nroot.querySelectorAll('article').find(a => a.dataset.id === 'a').querySelectorAll('article')[0].dataset.id, 'd');
+  assert.equal(nroot.querySelectorAll('h2')[0].textContent, '5 comments', 'an exact count once everything is loaded');
+  assert.equal(nroot.querySelectorAll('button').find(b => b.className === 'more').hidden, true);
+  nroot.querySelectorAll('button').find(b => b.textContent === 'Oldest').onclick();
+  assert.deepEqual(ntops(), ['a', 'b', 'c', 'e']); assert.equal(seen.length, 3, 'a complete list needs no more reads');
+  const full = nroot.querySelectorAll('a').find(a => a.textContent === 'Full room');
+  assert.equal(full.href, 'https://swarmmemo.com/r/blog');
+  const bad = mount([], {dataset: {sort: 'random'}});
+  await new Promise(r => setTimeout(r, 20));
+  assert.match(bad.body.children[1].shadowRoot.textContent, /data-sort must be oldest, newest or top/);
+  console.log('PASS: ' + n + '-reply chain rendered in ' + elapsed + 'ms at DOM depth ' + depthOf(root) + '; count, heart state, sort, work lines, bylines, delegated principals, removed comments and data-sort paging.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

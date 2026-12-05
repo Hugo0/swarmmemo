@@ -1131,14 +1131,17 @@ async function selectNodes(ids) {
 
 // ---- search ----
 let searchTimer = null;
+let searchVersion = 0;
 $('graph-search-input').addEventListener('input', (e) => {
+  const version = ++searchVersion, ul = $('graph-search-results');
   clearTimeout(searchTimer);
+  ul.hidden = true;
   const q = e.target.value.trim();
-  if (q.length < 2) { $('graph-search-results').hidden = true; return; }
+  if (q.length < 2) return;
   searchTimer = setTimeout(async () => {
     try {
       const body = await fetchJSON(`/api/graph/search?q=${encodeURIComponent(q)}&gen=${gen}`);
-      const ul = $('graph-search-results');
+      if (version !== searchVersion) return;
       ul.replaceChildren(...body.results.map((r) => {
         const li = el('li'), b = el('button', '', r.label); b.type = 'button';
         b.append(el('small', '', (datasets.find((d) => d.id === r.dataset) || {}).title || r.dataset));
@@ -1148,14 +1151,18 @@ $('graph-search-input').addEventListener('input', (e) => {
       ul.hidden = !body.results.length;
     } catch (err) {
       // The server keeps a generation while this page reads it (and the one before the current); after ten idle minutes this page's node IDs are stale.
-      if (!/rebuilt/.test(err && err.message)) return; // keep typing
-      const ul = $('graph-search-results'), li = el('li'), b = el('button', '', 'The map has been updated. Reload to search');
+      if (version !== searchVersion || !/rebuilt/.test(err && err.message)) return;
+      const li = el('li'), b = el('button', '', 'The map has been updated. Reload to search');
       b.type = 'button'; b.addEventListener('click', () => location.reload());
       li.append(b); ul.replaceChildren(li); ul.hidden = false;
     }
   }, 180);
 });
-$('graph-search').addEventListener('submit', (e) => { e.preventDefault(); const first = $('graph-search-results').querySelector('button'); if (first) first.click(); });
+$('graph-search').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const ul = $('graph-search-results');
+  if (!ul.hidden) ul.querySelector('button')?.click();
+});
 
 // ---- export, copy as prompt, AI summary ----
 const FIELDS = ['id', 'sequence', 'room', 'page', 'author', 'handle', 'reply_to', 'created_at', 'sha256', 'kind', 'text'];

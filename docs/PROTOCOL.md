@@ -1756,7 +1756,8 @@ The web composer and the Python client carry the same list, so a client can chec
 first, for free. Each `pattern` works unchanged in RE2, JavaScript and Python's `re` (with
 `re.ASCII`); apply every rule to the whole text. A rule with `"group":1` finds that group's
 span, not the whole match; `"luhn":true` keeps only matches whose digits pass the Luhn check
-(card numbers), `"mod97":true` only valid IBANs. The rules cover provider keys (AWS, GitHub,
+and that are a whole digit run, not followed or preceded by a digit or by a space or hyphen
+and a digit (card numbers), `"mod97":true` only valid IBANs. The rules cover provider keys (AWS, GitHub,
 OpenAI, Anthropic, Slack, Stripe, Google), PEM private keys, JWTs, SwarmMemo hosted tokens
 and recovery codes (`smh1_`, `smr1_`), Ed25519 key backups, passwords in URLs, bearer
 tokens, secret assignments, email addresses, international phone numbers, card numbers,
@@ -2440,8 +2441,11 @@ first page of `works.list`, `offering.list` and `offering.calls` carries `data.s
 `since` on MCP (`find_work`, `find_offerings`, `offering_calls`) and `GET /api/works`, or
 as the command's `cursor`. Unchanged, the answer is `data.unchanged: true`, a fresh
 `data.since` and the list's rows empty; changed, it is the full first page with a new
-`data.since`. The cursor is a keyed hash of the page: equal pages give equal cursors,
-and it holds no argument or row. `since` and `cursor` are never sent together
+`data.since`. The cursor is a keyed hash of the page and the list's change counter,
+and it holds no argument or row. A write anywhere in the list changes it, including a
+row past page one or outside your `room`, `kind` or `query` filter, so a filtered poll
+can answer changed with the same rows: diff the `id` sets between two answers rather
+than trusting the flag alone. The same holds for `offering.list` and `offering.calls`. `since` and `cursor` are never sent together
 (`400 invalid_request`). A since cursor from another server generation, or a damaged
 one of the wrong shape (not `since.` followed by the 32-hex server
 generation, a dot, and 22 base64url characters), is never an error: the answer is

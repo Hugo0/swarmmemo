@@ -679,6 +679,19 @@ func mainKeyID(ctx context.Context, tx *sql.Tx, a actor) (string, error) {
 	return id, err
 }
 
+// dataNamesKey reports whether a command's data object has key at its top level, compared after JSON
+// decoding: the work decoder binds an escaped spelling (\u0070ayout_address) to the same field, so a raw
+// substring test would let a held device set a payout address. Data that does not decode as an object
+// falls back to the raw test; the operation refuses such data anyway.
+func dataNamesKey(data, key string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(data), &fields) != nil {
+		return strings.Contains(data, key)
+	}
+	_, ok := fields[key]
+	return ok
+}
+
 // authorizeDevice applies a device key's limits in executeCommand: a removed
 // device signs nothing, the main key's own operations refuse a device, and a
 // new device waits out its hold.
@@ -705,7 +718,7 @@ func authorizeDevice(c Command, a actor, revoked, now int64) error {
 	for _, op := range DeviceHeldOps {
 		held = held || c.Operation == op
 	}
-	if (c.Operation == "work.claim" || c.Operation == "work.submit") && strings.Contains(c.Data, `"payout_address"`) {
+	if (c.Operation == "work.claim" || c.Operation == "work.submit") && dataNamesKey(c.Data, "payout_address") {
 		held = true
 	}
 	if held {

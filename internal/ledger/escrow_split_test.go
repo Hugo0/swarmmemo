@@ -183,3 +183,103 @@ func TestEscrowJoinPartsLimit(t *testing.T) {
 		t.Fatalf("a release past the parts limit: %v", err)
 	}
 }
+
+// Splitting a pool that received joined units from another credential carries
+// those spend_limit_hold_shares to the split child, so releasing the split
+// children refunds each credential's own spend limit without leaking one or
+// over-refunding the pool's credential.
+func TestEscrowSplitCarriesJoinedCredentialShares(t *testing.T) {
+	h := newHarness(t, escrowParams())
+	poolKey, refillKey := limited("owner", "key:pool"), limited("owner", "key:refill")
+	h.setLimit("owner", "key:pool", ptr(500), nil, 0)
+	h.setLimit("owner", "key:refill", ptr(110), nil, 0)
+	h.mintCredit("owner", allowance.Paid, 2000)
+	until := h.now + 30*86400
+
+	// key:pool also has an unrelated 50-credit spend today that must never be
+	// erased by releasing joined units from key:refill.
+	unrelated, err := h.escrow(poolKey, 50, "unrelated", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.escrowPay(unrelated.ID, "worker"); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := h.escrow(poolKey, 100, "pool", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := h.escrow(refillKey, 100, "refill", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.escrowJoin(r.ID, p.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Carve all 200 units out of the joined pool into two children and release both.
+	c1, err := h.escrowSplit(p.ID, 100, "child1", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := h.escrowSplit(p.ID, 100, "child2", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.escrowRelease(c1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.escrowRelease(c2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if st := h.limitStatus("owner", "key:refill"); st.SpentToday != 3 {
+		t.Fatalf("after releasing split children, key:refill counts %d, want its fee 3", st.SpentToday)
+	}
+	// key:pool paid 50 (+3 fee on unrelated) + 3 fee on pool = 56; releasing
+	// c1 and c2 must refund only key:pool's 100, not key:refill's 100.
+	if st := h.limitStatus("owner", "key:pool"); st.SpentToday != 56 {
+		t.Fatalf("after releasing split children, key:pool counts %d, want 56", st.SpentToday)
+	}
+	if _, err = h.escrow(refillKey, 100, "refill-again", until); err != nil {
+		t.Fatalf("key:refill daily spend limit was not returned: %v", err)
+	}
+	checkInvariants(t, h.db, h.p)
+}
+
+// Splitting an unlimited (root-owned) pool topped up by a limited credential
+// moves the limited credential's share to the split child so releasing the
+// child returns the limited credential's daily spend.
+func TestEscrowSplitUnlimitedPoolCarriesJoinedShare(t *testing.T) {
+	h := newHarness(t, escrowParams())
+	refillKey := limited("owner", "key:refill")
+	h.setLimit("owner", "key:refill", ptr(110), nil, 0)
+	h.mintCredit("owner", allowance.Paid, 2000)
+	until := h.now + 30*86400
+
+	p, err := h.escrow(signedSubject("owner"), 100, "root-pool", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := h.escrow(refillKey, 100, "refill", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.escrowJoin(r.ID, p.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Partial split: 150 out of 200 (100 from key:refill share + 50 from root).
+	c, err := h.escrowSplit(p.ID, 150, "child-150", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.escrowRelease(c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if st := h.limitStatus("owner", "key:refill"); st.SpentToday != 3 {
+		t.Fatalf("after releasing partial split from root pool, key:refill counts %d, want its fee 3", st.SpentToday)
+	}
+	checkInvariants(t, h.db, h.p)
+}

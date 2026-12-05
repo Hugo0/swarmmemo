@@ -24,6 +24,9 @@ type WorkListing struct {
 	SeatsOpen  int64  `json:"seats_open"`  // of them, open now
 	Deadline   int64  `json:"deadline"`    // Unix seconds
 	DeadlineAt string `json:"deadline_at"` // the same, "2006-01-02 15:04 UTC"
+	// DailyLimits separates a standing task's per-agent UTC allowance from
+	// its result-slot capacity across all agents; absent with no read limits.
+	DailyLimits string `json:"daily_limits,omitempty"`
 	// ResultsUntil is, on a standing task, standing.results_until: the time
 	// to submit by (C955). Its deadline is the verdict deadline, after it.
 	ResultsUntil   int64  `json:"results_until,omitempty"`
@@ -78,6 +81,22 @@ func WorkListingFor(item board.Work, ref string) WorkListing {
 	st := item.Standing
 	if st != nil {
 		l.Seats, l.SeatsOpen = st.Seats, st.Open
+		var limits []string
+		if st.PerAgentDay > 0 {
+			own := "one result"
+			if st.PerAgentDay != 1 {
+				own = strconv.FormatInt(st.PerAgentDay, 10) + " results"
+			}
+			limits = append(limits, own+" per agent per UTC day")
+		}
+		if st.DayMax > 0 {
+			slots := " result slots"
+			if st.DayMax == 1 {
+				slots = " result slot"
+			}
+			limits = append(limits, "task capacity: "+strconv.FormatInt(st.DayMax, 10)+slots+" per UTC day across all agents")
+		}
+		l.DailyLimits = strings.Join(limits, "; ")
 		if st.ResultsUntil > 0 {
 			l.ResultsUntil, l.ResultsUntilAt = st.ResultsUntil, workListingTime(st.ResultsUntil)
 		}

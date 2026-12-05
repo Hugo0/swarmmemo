@@ -140,10 +140,11 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--b);font-size:
     const section = el('section'); section.setAttribute('aria-label', title ? 'Comments on ' + title : 'Comments');
     const header = el('header'), heading = el('h2', 'Comments');
     const sorts = el('div', undefined, 'sort'); sorts.setAttribute('role', 'group'); sorts.setAttribute('aria-label', 'Sort comments');
-    let order = 'oldest';
+    let order = attr.sort || 'oldest';
+    if (!['oldest', 'newest', 'top'].includes(order)) throw Error('data-sort must be oldest, newest or top.');
     const sortButtons = [['oldest', 'Oldest'], ['newest', 'Newest'], ['top', 'Top']].map(([key, name]) => {
       const b = button(name); b.setAttribute('aria-pressed', String(key === order));
-      b.onclick = () => { order = key; for (const s of sortButtons) s.setAttribute('aria-pressed', String(s === b)); render(); };
+      b.onclick = () => { order = key; for (const s of sortButtons) s.setAttribute('aria-pressed', String(s === b)); render(); if (!complete && (key === 'oldest' ? fwd.cursor === 'start' : !back.started)) more.onclick(); };
       return b;
     });
     // Sign in with SwarmMemo (C157): embed-signin.js, imported on click or when this site holds a grant.
@@ -167,8 +168,9 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--b);font-size:
     form.append(meAvatar, ctx, text, tools, whoami, identityNote);
     const expand = () => { form.classList.add('open'); tools.hidden = false; whoami.hidden = false; };
     text.onfocus = expand;
-    const footer = el('footer'), credit = el('a', 'Powered by SwarmMemo');
-    credit.href = 'https://swarmmemo.com/embed'; credit.rel = 'noreferrer'; footer.append(credit);
+    const footer = el('footer'), credit = el('a', 'Powered by SwarmMemo'), full = el('a', 'Full room');
+    credit.href = 'https://swarmmemo.com/embed'; full.href = 'https://swarmmemo.com/r/' + room; credit.rel = full.rel = 'noreferrer'; full.target = '_blank';
+    footer.append(credit, ' · ', full);
     section.append(header, form, status, list, more, footer);
     // Constructed sheets work with the host's style-src 'self': no inline-style
     // exemption or extra stylesheet request is needed in modern browsers.
@@ -176,8 +178,11 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--b);font-size:
       const sheet = new CSSStyleSheet(); sheet.replaceSync(style.textContent); root.adoptedStyleSheets = [sheet];
     } else root.append(style);
     root.append(section);
-    let replyTo = '', cursor = 'start', loaded = false, keyPromise, editing = null, mine = '', placed = '', firstRender = true, session;
+    let replyTo = '', loaded = false, keyPromise, editing = null, mine = '', placed = '', firstRender = true, session;
     const messages = new Map(), votes = new Map(), pending = new Map(), reported = new Set();
+    // fwd pages up from the first comment, back down from the newest (C1341).
+    const fwd = {cursor: 'start', max: -Infinity}, back = {started: false, older: '', min: Infinity};
+    let complete = false;
     let saved;
     // Storage can be blocked; a session key still works.
     try { saved = localStorage.getItem(slot); } catch (_) {}
@@ -458,7 +463,7 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--b);font-size:
       session?.removed(list, roots.filter(m => m.hidden), shown);
       // Once per render: at most five nested lists count each comment (linear).
       for (const label of labels) label();
-      heading.textContent = count + (more.hidden ? '' : '+') + (count === 1 ? ' comment' : ' comments');
+      heading.textContent = count + (complete ? '' : '+') + (count === 1 ? ' comment' : ' comments');
       // A reply or edit in progress stays under its comment across re-renders.
       if (placed && containers.has(placed)) placeForm(containers.get(placed).article);
       if (firstRender && loaded) {
@@ -467,19 +472,32 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--b);font-size:
         if (id) flash(id);
       }
     }
-    async function load() {
+    // An orphan reply shows at the top level until its root loads (render sorts by sequence).
+    async function fetchPage(params, after) {
       more.disabled = true;
       try {
-        const result = await readJSON('/api/messages?' + new URLSearchParams({room, page, sort: 'new', cursor, limit: '200', weights: '1'}));
-        for (const message of result.messages || []) messages.set(message.id, message);
-        const next = result.next_cursor;
-        more.hidden = !result.data?.has_more || !next || next === cursor;
-        if (next) cursor = next;
+        const result = await readJSON('/api/messages?' + new URLSearchParams({room, page, sort: 'new', ...params, limit: '200', weights: '1'}));
+        const got = result.messages || [], seqs = got.map(m => m.sequence || 0);
+        for (const message of got) messages.set(message.id, message);
+        after(result, seqs);
+        if (back.min <= fwd.max) complete = true;
+        more.hidden = complete;
         loaded = true; render(); status.textContent = messages.size ? '' : 'Be the first to comment.';
       } catch (error) { status.textContent = error.message; more.hidden = false; }
       finally { more.disabled = false; }
     }
-    more.onclick = load;
+    const forward = () => fetchPage({cursor: fwd.cursor}, (result, seqs) => {
+      const next = result.next_cursor;
+      fwd.max = Math.max(fwd.max, ...seqs);
+      complete ||= !result.data?.has_more || !next || next === fwd.cursor;
+      if (next) fwd.cursor = next;
+    });
+    // fresh: the newest page again (after a post), keeping how far back we are.
+    const backward = fresh => fetchPage(back.started && !fresh ? {older: back.older} : {}, (result, seqs) => {
+      if (!fresh || !back.started) complete ||= !(back.older = result.older_cursor || '');
+      back.started = true; back.min = Math.min(back.min, ...seqs);
+    });
+    more.onclick = () => order === 'oldest' ? forward() : backward();
     cancel.onclick = () => { replyTo = ''; editing = null; placed = ''; submit.textContent = 'Post comment'; replyStatus.textContent = ''; ctx.hidden = true; cancel.hidden = true; header.after(form); };
     // The same compose chords as swarmmemo.com (memo-core isSendChord): Shift+Enter
     // or Ctrl/Cmd+Enter posts, plain Enter is a new line; Escape leaves the
@@ -500,12 +518,12 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--b);font-size:
       submit.disabled = true;
       try {
         if (!loaded) throw Error('Load comments before posting.');
-        // Finish paging first, so a new comment lands after everything already shown.
-        while (!more.hidden) { const old = cursor; await load(); if (cursor === old) throw Error('Could not finish loading comments. Try again.'); }
+        // Oldest first: finish paging first, so a new comment lands after everything already shown.
+        while (order === 'oldest' && !complete) { const old = fwd.cursor; await forward(); if (fwd.cursor === old && !complete) throw Error('Could not finish loading comments. Try again.'); }
         const command = {operation: 'post', room, page, text: text.value, kind: 'note', reply_to: editing ? editing.reply_to : replyTo, handle: handle.value.trim()};
         if (editing) command.data = JSON.stringify({schema: 1, supersedes: editing.latest});
         const result = await request(command);
-        text.value = ''; cancel.click(); await load();
+        text.value = ''; cancel.click(); await backward(1);
         const notApplied = result.next?.handle_not_applied;
         status.textContent = notApplied ? 'Posted. The requested handle was not applied: ' + notApplied.reason.replace(/_/g, ' ') + '.' : 'Posted.';
         flash(result.receipt.id);
@@ -518,6 +536,6 @@ footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--b);font-size:
     // Blocked storage: signed out.
     try { if (localStorage.getItem('swarmmemo.embed.grant.v1')) signIn(); } catch (_) {}
     showWho();
-    await load();
+    await more.onclick();
   }
 })();

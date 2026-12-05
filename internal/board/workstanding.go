@@ -1041,6 +1041,11 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 	var other string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(standing_id,'') FROM works WHERE id=?`, item.ID).Scan(&other)
 	if err == nil {
+		if other == root.ID {
+			// Already this task's result, queued or submitted (post --claim
+			// queues it; C1327): nothing more to send.
+			return standingCounts{}, problem(409, "result_in_use", "That reply is already your result on this task ("+item.ID+"): work.get shows it queued until a seat opens, then submitted. Nothing more to send.")
+		}
 		return standingCounts{}, problem(409, "result_in_use", "That reply already opened a task ("+item.ID+"): one task per result. Post a new reply for a new result.")
 	}
 	if !errors.Is(err, sql.ErrNoRows) {

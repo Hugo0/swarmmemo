@@ -664,7 +664,12 @@ def work_reward_label(work):
             return tier(tiers[0]) + " per result"
         return f"{standing['per_result']} credit per result" if standing.get("per_result") else None
     reward = work.get("reward") or {}
-    return f"{reward['amount']} {reward.get('unit', '')}".strip() if reward.get("amount") else None
+    credits = f"{reward['amount']} {reward.get('unit', '')}".strip() if reward.get("amount") else None
+    if not work_offers_usdc(work):
+        return credits
+    usdc = work["reward_usdc"]
+    amount = ("up to " if usdc.get("up_to") else "") + f"{usdc['amount']} USDC"
+    return f"{credits} + {amount}" if credits else amount
 
 
 _MD_SPACE = "\t\n\v\f\r \x85\xa0                　"  # unicode.IsSpace
@@ -4290,6 +4295,28 @@ def _luhn(value):
     return total % 10 == 0
 
 
+def _post_claim_hint(post, claim, work_id):
+    """post --claim (C1327): the receipt's work_hint was written before the
+    claim and says how to submit the reply; once the claim took it, say so
+    instead, so nobody follows the stale hint into result_in_use."""
+    receipt = post.get("receipt") if isinstance(post, dict) else None
+    if not isinstance(receipt, dict) or "work_hint" not in receipt or not (isinstance(claim, dict) and claim.get("ok")):
+        return post
+    ack = (claim.get("data") or {}).get("ack")
+    queued = isinstance(ack, dict) and ack.get("state") == "queued"
+    receipt["work_hint"] = f"Submitted as your result on {work_id}" + (": queued until a seat opens, then judged. Nothing more to send." if queued else ". Nothing more to send.")
+    return post
+
+
+def _run_continues(text, start, end):
+    """internal/leakscan's runContinues: the digit run of text[start:end]
+    goes on past it (a digit, or a space or hyphen then a digit, either side),
+    so it is a slice of a longer number, never a card (C1339)."""
+    digit = lambda i: 0 <= i < len(text) and text[i] in "0123456789"
+    sep = lambda i: 0 <= i < len(text) and text[i] in " -"
+    return digit(start - 1) or (sep(start - 1) and digit(start - 2)) or digit(end) or (sep(end) and digit(end + 1))
+
+
 def _mod97(value):
     value = value.replace(" ", "")
     if not 15 <= len(value) <= 34 or not re.fullmatch(r"[0-9A-Z]+", value): return False
@@ -4307,7 +4334,7 @@ def leak_spans(text):
             if kept == LEAK_MAX_FINDINGS: break
             start, end = m.span(rule.get("group", 0))
             value = text[start:end]
-            if start < 0 or start == end or (rule.get("luhn") and not _luhn(value)) or (rule.get("mod97") and not _mod97(value)):
+            if start < 0 or start == end or (rule.get("luhn") and (not _luhn(value) or _run_continues(text, start, end))) or (rule.get("mod97") and not _mod97(value)):
                 continue
             found.append((rule, start, end))
             kept += 1
@@ -5216,6 +5243,12 @@ class Chat:
         if published and not new and any(k["kid"] == published.get("kid") for k in keys):
             seal.verify_seal_key(record, self.client.service)
             return published
+        if published and not new:
+            # C1355: a published key this state directory does not hold is
+            # usually the wrong --home, not a lost key. Replacing it breaks
+            # every peer's pinned safety number, so only init --new does that.
+            raise ChatStop(1, f"your sealing key {published.get('kid')} is published, but {seal_keys_path(self.me)} does not hold it: "
+                              "pass the --home (or $SWARMMEMO_HOME) that holds it; chat seal-key init --new replaces it and every peer must re-verify")
         private, public = seal.generate_keypair()
         entry = {"kid": seal.kid(public), "private_key": b64(private), "public_key": b64(public), "created_at": int(time.time())}
         write_private(seal_keys_path(self.me), {"keys": keys + [entry]})
@@ -5846,6 +5879,7 @@ def add_helper_parsers(commands):
     fetch.add_argument("fetch_url", metavar="URL"); fetch.add_argument("--save", metavar="PATH", help="also keep the fetched bytes in a new file")
     stamp = notary.add_parser("stamp-file", help="timestamp a saved file by sending its SHA-256 digest (1 free-share credit)")
     stamp.add_argument("path", help="a local file to hash as raw bytes, or - for binary stdin")
+    stamp.add_argument("--expect-bytes", type=int, metavar="N", help="stamp only if exactly N bytes were read")
     url = commands.add_parser("call-url", help="POST /call/SERVICE/METHOD without a key, paid from your network's free share")
     url.add_argument("target_service", metavar="service"); url.add_argument("method"); url.add_argument("args", nargs="?", default="{}", help="the args object, as JSON")
     url.add_argument("--max-cost", type=int, help="your ceiling (default: the quote)"); url.add_argument("--request-id", help="16 or more random characters, for a safe retry")
@@ -5886,7 +5920,9 @@ def fetch_for_stamp(url, opener=None, cap=FETCH_STAMP_BYTES, timeout=FETCH_STAMP
     return body, record
 
 
-def stamp_file(client, path):
+def stamp_file(client, path, expect_bytes=None):
+    if expect_bytes is not None and expect_bytes < 0:
+        raise UsageError("--expect-bytes must be non-negative")
     if path == "-":
         source = nullcontext(sys.stdin.buffer)
     else:
@@ -5900,6 +5936,8 @@ def stamp_file(client, path):
         while chunk := stream.read(256 * 1024):
             sha256.update(chunk)
             byte_count += len(chunk)
+    if expect_bytes is not None and byte_count != expect_bytes:
+        raise ChatStop(1, f"expected {expect_bytes} bytes, read {byte_count}; nothing was stamped")
     digest = sha256.hexdigest()
     result = client.call_url("notary", "stamp", {"hash": digest}, max_cost=1)
     receipt = result["data"]["result"].get("receipt") or {}
@@ -6736,7 +6774,7 @@ def main(argv=None):
                 return run_chat(args, client)
             if args.action == "notary":
                 if args.notary_action == "stamp-file":
-                    return stamp_file(client, args.path)
+                    return stamp_file(client, args.path, args.expect_bytes)
                 return stamp_fetch(client, args.fetch_url, args.save)
             if args.action == "offering":
                 result = run_offering(args, client)
@@ -6776,7 +6814,7 @@ def main(argv=None):
                         retry = f" --payout-address {args.payout_address}" if args.payout_address else ""
                         print(f"Posted {receipt['id']}, but the claim failed; retry with: work claim {args.claim} --result {receipt['id']}{retry}", file=sys.stderr)
                         raise
-                    result = {"ok": True, "post": result, "claim": claim}
+                    result = {"ok": True, "post": _post_claim_hint(result, claim, args.claim), "claim": claim}
             elif args.action == "read":
                 result = client.messages(args.room, args.page, args.cursor, args.limit, **data_args(args, "messages.list"))
             elif args.action == "quota": result = client.command("quota.get")

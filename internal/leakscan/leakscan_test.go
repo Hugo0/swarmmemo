@@ -74,6 +74,11 @@ var leakCases = []struct {
 	{"generic_secret_assignment", `password = os.getenv("X1"); max_tokens=4096; password: ${DB_PASS1}; token = "<your token 1>"; password: ********; token = get_token(user1)`, nil},
 	{"card_number", "card 4111 1111 1111 1111, 4111-1111-1111-1111 or 5555555555554444", []string{"5:24", "26:45", "49:65"}},
 	{"card_number", "4111 1111 1111 1112 at 1788566400000 ms", nil},
+	// C1339: a safety number (6 groups of 5 digits) holds Luhn-valid 13-19
+	// digit slices; a card is a whole digit run, never a slice of a longer one.
+	{"card_number", "safety number 28140 04914 11265 56838 54810 09156 matches", nil},
+	{"card_number", "ids 7 4111111111111111, 4111111111111111-2 and 4111 1111 1111 1111 1", nil},
+	{"card_number", "please charge my card 4111 1111 1111 1111 (exp 12/29) today", []string{"22:41"}},
 	// quiet-worker-121505 573b01cf: MaxFindings candidates the Luhn check drops
 	// must not hide the valid card after them (the bound counts kept findings).
 	{"card_number", strings.Repeat("4242424242424241\n", MaxFindings) + "4242424242424242", []string{fmt.Sprintf("%d:%d", 17*MaxFindings, 17*MaxFindings+16)}},

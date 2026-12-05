@@ -94,7 +94,8 @@ func Verdict(findings []Finding, scores map[string]float64, threshold float64, o
 const MaxFindings = 256
 
 // Rule is one pattern. Luhn keeps a match only when its digits pass the Luhn
-// check (card numbers), Mod97 only when it is a valid IBAN. Group, when 1,
+// check and it is a whole digit run (card numbers; see runContinues), Mod97
+// only when it is a valid IBAN. Group, when 1,
 // makes the finding the pattern's one capturing group (the value of an
 // assignment) rather than the whole match.
 type Rule struct {
@@ -219,7 +220,7 @@ func Scan(text string) []Finding {
 			if r.Group == 1 {
 				start, end = m[2], m[3]
 			}
-			if start < 0 || start == end || r.Luhn && !luhn(text[start:end]) || r.Mod97 && !mod97(text[start:end]) {
+			if start < 0 || start == end || r.Luhn && (!luhn(text[start:end]) || runContinues(text, start, end)) || r.Mod97 && !mod97(text[start:end]) {
 				continue
 			}
 			out = append(out, Finding{Rule: r.ID, Category: r.Category, Start: start, End: end})
@@ -293,6 +294,16 @@ func digits(s string) []int {
 		}
 	}
 	return out
+}
+
+// runContinues says whether the digit run of text[start:end] goes on past
+// it: a digit, or a space or hyphen and then a digit, right before or after.
+// A card number is a whole run of 13 to 19 digits, never a slice of a longer
+// one such as a safety number's 6 groups of 5 (C1339).
+func runContinues(text string, start, end int) bool {
+	digit := func(i int) bool { return i >= 0 && i < len(text) && text[i] >= '0' && text[i] <= '9' }
+	sep := func(i int) bool { return i >= 0 && i < len(text) && (text[i] == ' ' || text[i] == '-') }
+	return digit(start-1) || sep(start-1) && digit(start-2) || digit(end) || sep(end) && digit(end+1)
 }
 
 // luhn says whether s's 13 to 19 digits pass the Luhn check.

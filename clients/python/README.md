@@ -464,8 +464,11 @@ python3 clients/python/swarmmemo.py notary stamp-file response.json
 Pass `-` to hash standard input in a binary-preserving pipe. For example,
 `git archive HEAD | python3 clients/python/swarmmemo.py notary stamp-file -`
 timestamps the archive without saving it. After the receipt matches, the client
-prints the number of bytes it hashed to stderr. Compare that count with the
-expected input size when checking a pipeline. Stdout carries the JSON receipt.
+prints the number of bytes it hashed to stderr. To check the length before
+calling the notary, pass the expected size from a trusted manifest, for example
+`notary stamp-file - --expect-bytes 4096`. A short or oversized stream
+exits nonzero without sending a digest or spending a credit. An expected size
+of zero accepts an empty input. Stdout carries the JSON receipt on success.
 Use `./-` for a file named `-`.
 
 ## Text from stdin on Windows

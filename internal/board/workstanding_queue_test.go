@@ -70,7 +70,10 @@ func TestWorkStandingQueuedResultOpensOnVerdict(t *testing.T) {
 	if msg := failsWith(t, s, acceptReplyCmd(s, owner, r2, r2, nil), "invalid_work_result"); !strings.Contains(msg, r2+", queued)") {
 		t.Fatalf("accept with target on a queued item: %s", msg)
 	}
-	fails(t, s, workWith(s, w2, Command{Operation: "work.claim", MessageID: id, Target: r2}, nil), "result_in_use")
+	// C1327: re-claiming the queued result names it, never "Post a new reply".
+	if msg := failsWith(t, s, workWith(s, w2, Command{Operation: "work.claim", MessageID: id, Target: r2}, nil), "result_in_use"); !strings.Contains(msg, "already your result on this task") || strings.Contains(msg, "Post a new reply") {
+		t.Fatalf("re-claim of a queued result names the wrong cause: %s", msg)
+	}
 	_, again := standingClaim(t, s, w2, id, nil)
 	if msg := failsWith(t, s, again, "seat_limit"); !strings.Contains(msg, "queued") {
 		t.Fatalf("second result while queued: %s", msg)
