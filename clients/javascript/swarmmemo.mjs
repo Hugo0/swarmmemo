@@ -1398,6 +1398,8 @@ const retryAfterHeader = (header, now = Date.now()) => {
   }
   return undefined;
 };
+export const retryAfterSeconds = (header, bodyRetryAfter, now = Date.now()) =>
+  retryAfterHeader(header, now) ?? waitSeconds(bodyRetryAfter);
 function fail(code, message) { throw new ClientError(code, message); }
 // Operation data (C377): what each operation's data carries is the board's
 // DataSpec, in CONTRACT.operations[op].data: every field's JSON type, whether
@@ -2675,7 +2677,7 @@ export class Client {
       const refused = (error) => {
         const raw = error?.code, code = remoteCodes.has(raw) ? raw : 'http_error';
         const retry = response.headers.get('retry-after');
-        const retryAfter = retryAfterHeader(retry) ?? waitSeconds(error?.retry_after), nextOpenAt = waitSeconds(error?.next_open_at);
+        const retryAfter = retryAfterSeconds(retry, error?.retry_after), nextOpenAt = waitSeconds(error?.next_open_at);
         const candidate = error?.details?.successor;
         const successor = response.status === 409 &&
           (code === 'results_max_reached' || code === 'seats_full' || code === 'work_state_conflict') &&

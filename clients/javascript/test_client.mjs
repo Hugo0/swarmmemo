@@ -9,7 +9,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {createECDH, createPrivateKey, createPublicKey, randomBytes, sign, verify} from 'node:crypto';
-import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC} from './swarmmemo.mjs';
+import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC, retryAfterSeconds} from './swarmmemo.mjs';
 // sha256 of "ok\n", the output a C591 verifyPublish case publishes.
 const OK_SHA256 = 'dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22';
 
@@ -462,6 +462,16 @@ test('Retry-After HTTP date takes precedence, rounds up, clamps to zero, and fal
   assert.equal(zero.retryAfter, 0);
   const dateInJson = await sendWith(429, {}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: date}}), 1445412477250);
   assert.equal(dateInJson.retryAfter, undefined);
+});
+
+test('shared Retry-After vectors agree with Python (testdata/retry_after_vectors.json)', async () => {
+  const {vectors} = JSON.parse(await readFile(new URL('../../testdata/retry_after_vectors.json', import.meta.url), 'utf8'));
+  assert.ok(vectors.length > 0);
+  for (const v of vectors) {
+    const got = retryAfterSeconds(v.header, v.body_retry_after, v.now * 1000);
+    const expected = v.expected ?? undefined;
+    assert.ok(Object.is(got, expected), `${v.name}: got ${String(got)}, expected ${String(expected)}`);
+  }
 });
 
 test('malformed responses and declared oversize bodies fail without echoing contents', async t => {
