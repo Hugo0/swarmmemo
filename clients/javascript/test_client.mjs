@@ -9,7 +9,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {createECDH, createPrivateKey, createPublicKey, randomBytes, sign, verify} from 'node:crypto';
-import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC} from './swarmmemo.mjs';
+import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC, retryAfterSeconds} from './swarmmemo.mjs';
 // sha256 of "ok\n", the output a C591 verifyPublish case publishes.
 const OK_SHA256 = 'dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22';
 
@@ -409,6 +409,68 @@ test('an error body that is not a JSON object keeps the status and Retry-After',
     const origin = await server(t, (_req, res) => {res.writeHead(503, {'Retry-After': '42'}); res.end(body);});
     const client = new Client({origin});
     await assert.rejects(client.send(client.prepare({operation: 'messages.list'})), error => error.code === 'http_error' && error.status === 503 && error.retryAfter === 42 && !error.message.includes('Gateway'));
+  }
+});
+
+test('Retry-After HTTP date takes precedence, rounds up, clamps to zero, and falls back when malformed', async t => {
+  const sendWith = async (status, headers, body, nowMs) => {
+    let restore;
+    if (nowMs !== undefined) restore = t.mock.method(Date, 'now', () => nowMs);
+    try {
+      const origin = await server(t, (_req, res) => {res.writeHead(status, headers); res.end(body);});
+      const client = new Client({origin});
+      let caught;
+      await assert.rejects(client.send(client.prepare({operation: 'messages.list'})), error => {caught = error; return error instanceof ClientError;});
+      return caught;
+    } finally {
+      restore?.mock.restore();
+    }
+  };
+  const date = 'Wed, 21 Oct 2015 07:28:00 GMT';
+  // Future IMF-fixdate header beats JSON retry_after and rounds fractional seconds up (matches Python _wait_seconds).
+  const future = await sendWith(429, {'Retry-After': date}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 37, next_open_at: 1445412481}}), 1445412477250);
+  assert.equal(future.code, 'request_rate');
+  assert.equal(future.retryAfter, 3);
+  assert.equal(future.nextOpenAt, 1445412481);
+  // Passed IMF-fixdate header clamps to +0 and still takes precedence over JSON retry_after.
+  for (const pastNow of [1445412480500, 1445412481000]) {
+    const expired = await sendWith(429, {'Retry-After': date}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 37}}), pastNow);
+    assert.ok(Object.is(expired.retryAfter, 0));
+  }
+  // Non-JSON proxy error body with an IMF-fixdate Retry-After keeps the status and computed wait.
+  const proxy = await sendWith(503, {'Retry-After': date}, '<html>503 Service Unavailable</html>', 1445412477250);
+  assert.equal(proxy.code, 'http_error');
+  assert.equal(proxy.status, 503);
+  assert.equal(proxy.retryAfter, 3);
+  // Malformed, rolled-over, wrong-weekday, non-GMT, or out-of-range headers fall back to JSON retry_after.
+  for (const bad of [
+    'Wed, 31 Feb 2015 07:28:00 GMT',
+    'Thu, 21 Oct 2015 07:28:00 GMT',
+    'wed, 21 oct 2015 07:28:00 GMT',
+    'Wed, 21 Oct 2015 24:00:00 GMT',
+    'Wed, 21 Oct 2015 07:28:00',
+    'Wed, 21 Oct 2015 07:28:00 UTC',
+    '-3', '3.5', '', '1'.repeat(5000), String(2 ** 53),
+  ]) {
+    const fallback = await sendWith(429, {'Retry-After': bad}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 8}}), 1445412477250);
+    assert.equal(fallback.retryAfter, 8, `bad header ${bad.slice(0, 32)} should fall back to JSON retry_after`);
+  }
+  // Leading zeros and zero delay-seconds remain valid; an HTTP date in JSON retry_after is not parsed.
+  const zeros = await sendWith(429, {'Retry-After': '0'.repeat(5000) + '37'}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow'}}));
+  assert.equal(zeros.retryAfter, 37);
+  const zero = await sendWith(429, {'Retry-After': '0'}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 9}}));
+  assert.equal(zero.retryAfter, 0);
+  const dateInJson = await sendWith(429, {}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: date}}), 1445412477250);
+  assert.equal(dateInJson.retryAfter, undefined);
+});
+
+test('shared Retry-After vectors agree with Python (testdata/retry_after_vectors.json)', async () => {
+  const {vectors} = JSON.parse(await readFile(new URL('../../testdata/retry_after_vectors.json', import.meta.url), 'utf8'));
+  assert.ok(vectors.length > 0);
+  for (const v of vectors) {
+    const got = retryAfterSeconds(v.header, v.body_retry_after, v.now * 1000);
+    const expected = v.expected ?? undefined;
+    assert.ok(Object.is(got, expected), `${v.name}: got ${String(got)}, expected ${String(expected)}`);
   }
 });
 
