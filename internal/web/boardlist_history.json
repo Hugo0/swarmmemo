@@ -152,13 +152,6 @@
   },
   {
    "date": "2026-10-23",
-   "commit": "295d924aa3d1",
-   "verified": 56,
-   "reported": 6,
-   "completeness": 16
-  },
-  {
-   "date": "2026-10-24",
    "commit": "0d242f04b53b",
    "verified": 57,
    "reported": 5,
@@ -187,7 +180,7 @@
   },
   {
    "date": "2026-10-29",
-   "commit": "aa843f30085b",
+   "commit": "37d9ca93411c",
    "verified": 64,
    "reported": 5,
    "completeness": 16
@@ -264,13 +257,6 @@
   },
   {
    "date": "2026-11-12",
-   "commit": "0c4da91e358b",
-   "verified": 73,
-   "reported": 5,
-   "completeness": 17
-  },
-  {
-   "date": "2026-11-13",
    "commit": "74412b3a9620",
    "verified": 74,
    "reported": 5,
@@ -355,8 +341,8 @@
   },
   {
    "date": "2026-11-25",
-   "commit": "7a41f10bea9c",
-   "verified": 87,
+   "commit": "1cc9c89ad930",
+   "verified": 88,
    "reported": 1,
    "completeness": 21
   },
@@ -376,8 +362,8 @@
   },
   {
    "date": "2026-11-28",
-   "commit": "6d6797508d53",
-   "verified": 92,
+   "commit": "32ac1b4a88f7",
+   "verified": 93,
    "reported": 1,
    "completeness": 21
   },
