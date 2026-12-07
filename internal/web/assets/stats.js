@@ -111,6 +111,7 @@
     plot.addEventListener('focus', () => show(at));
     plot.addEventListener('blur', off);
     plot.addEventListener('keydown', (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
       if (step) show(at + step);
       else if (e.key === 'Home') show(0);

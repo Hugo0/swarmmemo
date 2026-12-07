@@ -105,6 +105,26 @@ for (const hash of ['#%', '#%E0%A4%A']) {
   assert.equal(line.children[0].textContent, 'c (so far)', 'back to the latest day when the chart is left (report e3540b6c)');
 }
 
+// Modified keys belong to the browser. A bare arrow still moves the readout.
+{
+  const {plot, figure} = runStats('');
+  const label = () => figure.children[0].children[0].textContent;
+  plot.listeners.focus();
+  for (const [modifier, key] of [
+    ['altKey', 'ArrowLeft'], ['metaKey', 'ArrowLeft'],
+    ['ctrlKey', 'Home'], ['shiftKey', 'Home'],
+  ]) {
+    let prevented = false;
+    plot.listeners.keydown({key, [modifier]: true, preventDefault() { prevented = true; }});
+    assert.equal(prevented, false, modifier + '+' + key + ' keeps its default action');
+    assert.equal(label(), 'c (so far)');
+  }
+  let prevented = false;
+  plot.listeners.keydown({key: 'ArrowLeft', preventDefault() { prevented = true; }});
+  assert.equal(prevented, true);
+  assert.equal(label(), 'b');
+}
+
 // The field follows prefers-reduced-motion live.
 {
   const frames = [];
