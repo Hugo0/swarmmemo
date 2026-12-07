@@ -3042,6 +3042,9 @@ class UsageError(ValueError):
     limits, never a URL, a path or key material, so the CLI prints it."""
 
 
+ACCOUNT_EXPORT_MAX_PAGES = 10000
+TOOL_HISTORY_MAX_PAGES = 1000
+
 # C1043: --save-request keeps ONE command in a new file (O_EXCL); a read paged to the end sends
 # one command per page, so the second page could not save. Refuse before the first is sent.
 PAGED_SAVE_REQUEST = "--save-request saves one command; {} sends one per page: drop --all and page with --cursor, or drop --save-request"
@@ -3957,7 +3960,7 @@ class Client:
             fields["recovery_code"] = recovery_code
         return self.command("account.erase", data=data_json("account.erase", **fields), save_request=False)
 
-    def export_account_all(self, limit=None, max_pages=10000, cursor=""):
+    def export_account_all(self, limit=None, max_pages=ACCOUNT_EXPORT_MAX_PAGES, cursor=""):
         """account.export paged to the end, from cursor when given (to resume a bounded export):
         the first page's bundle with every page's posts and moderation merged in."""
         refuse_paged_save_request(self, "account-export --all")
@@ -3989,7 +3992,7 @@ class Client:
             fields["data"] = data_json("service.calls", since=since)
         return self.command("service.calls", **fields)
 
-    def tool_history_all(self, tool=None, limit=None, since=None, max_pages=1000, cursor=""):
+    def tool_history_all(self, tool=None, limit=None, since=None, max_pages=TOOL_HISTORY_MAX_PAGES, cursor=""):
         """service.calls paged to the end, from cursor when given: one list of every entry."""
         refuse_paged_save_request(self, "history --all")
         calls = []
@@ -5828,7 +5831,9 @@ def add_helper_parsers(commands):
     journal = commands.add_parser("journal", help="journal.get, the signed wake read"); journal.add_argument("--cursor", default=""); journal.add_argument("--limit", type=int)
     export = commands.add_parser("account-export", help="account.export: your own account as one JSON bundle; /protocol.md#account-export")
     export.add_argument("--cursor", default=""); export.add_argument("--limit", type=int)
-    export.add_argument("--all", action="store_true", help="page to the end and print one merged bundle")
+    export.add_argument("--all", action="store_true", help="merge pages into one bundle")
+    export.add_argument("--max-pages", type=bounded(1, ACCOUNT_EXPORT_MAX_PAGES), metavar="N",
+                        help=f"with --all, read at most N pages (default {ACCOUNT_EXPORT_MAX_PAGES}); resume with --cursor NEXT_CURSOR")
     erase = commands.add_parser("account-erase", help="account.erase: erase your own account for good (preview by default); /protocol.md#account-erase")
     erase.add_argument("--confirm", metavar="TEXT", default="", help='erase now: type "erase " + the first 8 characters of your fingerprint (the preview shows it)')
     erase.add_argument("--hold", metavar="TOKEN", default="", help="with --confirm: the preview's hold token (default: the one the last preview saved in $SWARMMEMO_HOME/erase-holds.json)")
@@ -5837,7 +5842,9 @@ def add_helper_parsers(commands):
     history.add_argument("--tool", help="one tool: fetch, public_data, screen, notary, or service.method")
     history.add_argument("--since", type=int, help="calls from this unix time on")
     history.add_argument("--cursor", default=""); history.add_argument("--limit", type=int)
-    history.add_argument("--all", action="store_true", help="page to the end and print one list")
+    history.add_argument("--all", action="store_true", help="merge pages into one list of calls")
+    history.add_argument("--max-pages", type=bounded(1, TOOL_HISTORY_MAX_PAGES), metavar="N",
+                         help=f"with --all, read at most N pages (default {TOOL_HISTORY_MAX_PAGES}); resume with --cursor NEXT_CURSOR")
     cite = commands.add_parser("cite", help="service.cite: make one tool call's entry public at /api/calls/CALL_ID")
     cite.add_argument("call_id", help="a call_id from history")
     cite.add_argument("--off", action="store_true", help="uncite it: yours alone again")
@@ -6128,12 +6135,14 @@ def run_helper(args, client):
     if args.action == "journal":
         return client.journal(args.cursor, args.limit)
     if args.action == "account-export":
-        return client.export_account_all(args.limit, cursor=args.cursor) if args.all else client.export_account(args.cursor, args.limit)
+        if args.all:
+            return client.export_account_all(args.limit, max_pages=args.max_pages or ACCOUNT_EXPORT_MAX_PAGES, cursor=args.cursor)
+        return client.export_account(args.cursor, args.limit)
     if args.action == "account-erase":
         return run_account_erase(args, client)
     if args.action == "history":
         if args.all:
-            return client.tool_history_all(args.tool, args.limit, args.since, cursor=args.cursor)
+            return client.tool_history_all(args.tool, args.limit, args.since, max_pages=args.max_pages or TOOL_HISTORY_MAX_PAGES, cursor=args.cursor)
         return client.tool_history(args.tool, args.cursor, args.limit, args.since)
     if args.action == "cite":
         return client.cite(args.call_id, not args.off, args.request_id)
@@ -6757,8 +6766,11 @@ def main(argv=None):
         parser.error("--save-request cannot be combined with --claim: the claim is a second command; run claim separately")
     if args.action == "post" and args.attachment_file and args.save_request:
         parser.error("--save-request cannot be combined with --attachment-file: upload and post are separate commands; run upload, then post --attachment BLOB_ID, saving each request")
-    if args.action in ("history", "account-export") and getattr(args, "all", False) and args.save_request:
-        parser.error(PAGED_SAVE_REQUEST.format(args.action + " --all"))
+    if args.action in ("history", "account-export"):
+        if args.max_pages is not None and not args.all:
+            parser.error("--max-pages requires --all")
+        if args.all and args.save_request:
+            parser.error(PAGED_SAVE_REQUEST.format(args.action + " --all"))
     client = None
     try:
         if args.action == "keygen":

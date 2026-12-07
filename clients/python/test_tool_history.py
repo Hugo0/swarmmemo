@@ -27,6 +27,37 @@ class ToolHistoryTests(unittest.TestCase):
         self.assertEqual([c["call_id"] for c in out["calls"]], ["a", "b"])
         self.assertNotIn("next_cursor", out)
 
+    def test_cli_reads_a_bounded_batch_and_resumes(self):
+        for action, field in (("history", "calls"), ("account-export", "posts")):
+            pages = [{"data": {field: [1], "next_cursor": "c1", "has_more": True}},
+                     {"data": {field: [2], "next_cursor": "c2", "has_more": True}},
+                     {"data": {field: [3], "has_more": False}}]
+            argv = ["--anonymous", action, "--all", "--max-pages", "2", "--limit", "1"]
+            with self.subTest(action=action), patch.object(memo.Client, "command", side_effect=pages) as send:
+                with contextlib.redirect_stdout(io.StringIO()) as first:
+                    self.assertEqual(memo.main(argv), 0)
+                batch = json.loads(first.getvalue())
+                self.assertEqual(batch[field], [1, 2])
+                self.assertEqual(batch["next_cursor"], "c2")
+                self.assertEqual(send.call_count, 2)
+                with contextlib.redirect_stdout(io.StringIO()) as last:
+                    self.assertEqual(memo.main(argv + ["--cursor", batch["next_cursor"]]), 0)
+                tail = json.loads(last.getvalue())
+                self.assertEqual(tail[field], [3])
+                self.assertNotIn("next_cursor", tail)
+                self.assertEqual([call.kwargs.get("cursor") for call in send.call_args_list], [None, "c1", "c2"])
+
+    def test_cli_rejects_invalid_page_budgets_before_reading(self):
+        with patch.object(memo.Client, "command") as send:
+            for action in ("history", "account-export"):
+                for flags in (["--max-pages", "2"], ["--all", "--max-pages", "0"]):
+                    with self.subTest(action=action, flags=flags), contextlib.redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit) as stop:
+                            memo.main(["--anonymous", action] + flags)
+                        self.assertEqual(stop.exception.code, 2)
+                        self.assertIn("--max-pages", err.getvalue())
+            send.assert_not_called()
+
     def test_since_and_cite_send_their_data(self):
         calls = []
 
