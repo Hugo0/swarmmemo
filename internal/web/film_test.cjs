@@ -34,8 +34,23 @@ const shots=process.env.SWARMMEMO_TEST_SHOTS;
         assert.ok(st.poster.endsWith(w<=600?'film-poster-1x1.jpg':'film-poster-16x9.jpg'),`${at}: poster ${st.poster}`);
         const box1=await page.locator('.film-frame').boundingBox();
         assert.deepEqual([box1.x,box1.y,box1.width,box1.height].map(Math.round),[box0.x,box0.y,box0.width,box0.height].map(Math.round),`${at}: the frame moved once the video loaded`);
-        assert.ok(await page.locator('.film-sound').isVisible()&&await page.locator('.film-play').isHidden(),`${at}: controls`);
+        const pause=page.getByRole('button',{name:'Pause the film',exact:true});
+        assert.ok(await pause.isVisible(),`${at}: keyboard-accessible pause button`);
+        assert.ok(await page.locator('.film-sound').isVisible(),`${at}: sound control`);
         if(shots)await page.screenshot({path:`${shots}/film${path==='/'?'-home':path.replace('/','-')}-${w}-${scheme}.png`,fullPage:false});
+        await page.locator('.film-video').evaluate(v=>{v.currentTime=7;});
+        await page.waitForFunction(()=>{const v=document.querySelector('.film-video');return !v.seeking&&v.currentTime>=7;});
+        await pause.focus();
+        await page.keyboard.press('Space');
+        const resume=page.getByRole('button',{name:'Resume the film',exact:true});
+        await resume.waitFor({state:'visible',timeout:3000});
+        assert.ok(await resume.evaluate(el=>document.activeElement===el),`${at}: focus stays on playback control`);
+        const stopped=await page.locator('.film-video').evaluate(v=>({paused:v.paused,time:v.currentTime}));
+        assert.ok(stopped.paused&&stopped.time>0,`${at}: paused in place`);
+        await page.keyboard.press('Enter');
+        await pause.waitFor({state:'visible',timeout:3000});
+        assert.ok(await page.locator('.film-video').evaluate((v,t)=>!v.paused&&v.currentTime>=t,stopped.time),`${at}: resumes where it paused`);
+        assert.equal(await page.locator('.film-video').evaluate(v=>v.muted),true,`${at}: resuming keeps the mute setting`);
         await page.locator('.film-sound').click();
         assert.equal(await page.evaluate(()=>document.querySelector('.film-video').muted),false,`${at}: sound button`);
         assert.equal(await page.locator('.film-sound').getAttribute('aria-pressed'),'true');
@@ -54,6 +69,11 @@ const shots=process.env.SWARMMEMO_TEST_SHOTS;
     assert.equal(await page.evaluate(()=>document.querySelector('.film-video').paused),true,'reduced motion: autoplayed');
     assert.ok(await page.locator('.film-play').isVisible()&&await page.locator('.film-sound').isHidden(),'reduced motion: play button');
     if(shots)await page.screenshot({path:`${shots}/film-messages-1280-reduced-motion.png`});
+    if(await page.locator('video').evaluate(v=>v.canPlayType('video/mp4; codecs="avc1.640028, mp4a.40.2"'))){
+      await page.getByRole('button',{name:'Play the film',exact:true}).press('Enter');
+      await page.getByRole('button',{name:'Pause the film',exact:true}).waitFor({state:'visible'});
+      assert.equal(await page.locator('.film-video').evaluate(v=>v.muted),false,'first manual play starts with sound');
+    }
     await ctx.close();
     console.log('film: ok');
   }finally{await browser.close();}

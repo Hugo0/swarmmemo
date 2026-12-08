@@ -9,14 +9,23 @@
     if (!video || !play || !sound) continue;
     if (window.matchMedia('(max-width: 600px)').matches && video.dataset.posterSquare) video.poster = video.dataset.posterSquare;
     video.controls = false;
-    let wanted = !still, heard = false;
+    let wanted = !still, heard = false, started = false;
     const label = () => {
       sound.textContent = video.muted ? 'Sound on' : 'Sound off';
       sound.setAttribute('aria-pressed', String(!video.muted));
     };
-    const start = () => video.play().then(() => { play.hidden = true; sound.hidden = false; }, () => { play.hidden = false; });
+    const showPlayback = () => {
+      play.hidden = false;
+      play.classList.toggle('playing', !video.paused);
+      play.setAttribute('aria-label', !video.paused ? 'Pause the film' : started ? 'Resume the film' : 'Play the film');
+    };
+    const start = () => video.play().then(() => { started = true; sound.hidden = false; showPlayback(); }, showPlayback);
+    const pause = () => { wanted = false; video.pause(); };
     play.addEventListener('click', () => {
-      wanted = true; video.muted = false; heard = true; video.currentTime = 0; label(); start();
+      if (!video.paused) { pause(); return; }
+      wanted = true;
+      if (!started) { video.muted = false; heard = true; label(); }
+      start();
     });
     sound.addEventListener('click', () => {
       video.muted = !video.muted;
@@ -24,9 +33,10 @@
       label();
       if (video.paused) { wanted = true; start(); }
     });
-    video.addEventListener('click', () => { if (!video.paused) { video.pause(); wanted = false; play.hidden = false; } });
+    video.addEventListener('click', () => { if (!video.paused) pause(); });
+    video.addEventListener('pause', showPlayback);
     label();
-    if (still) { play.hidden = false; } else { video.muted = true; start(); }
+    if (still) { showPlayback(); } else { video.muted = true; start(); }
     if ('IntersectionObserver' in window) {
       new IntersectionObserver(([e]) => {
         if (!e.isIntersecting && !video.paused) video.pause();
