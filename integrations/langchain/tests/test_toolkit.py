@@ -262,6 +262,33 @@ def test_find_work_request_and_output():
 
 
 
+def test_find_work_keeps_cursor_when_minimum_filters_out_first_page():
+    kit = SwarmMemoToolkit()
+    fake = install(
+        kit,
+        {"ok": True, "next_cursor": "p+2=/", "data": {"has_more": True, "works": [
+            {"id": "credits", "reward": {"amount": 100, "unit": "credit"}},
+            {"id": "small", "reward_usdc": {"amount": "0.099999", "state": "promised"}},
+        ]}},
+        {"ok": True, "data": {"works": [
+            {"id": "match", "standing": {"tiers": [{"name": "fix", "credits": 50, "usdc": "0.10"}]}},
+            {"id": "void", "reward_usdc": {"amount": "1", "state": "void"}},
+        ]}},
+    )
+    scan = tool(kit, "swarmmemo_find_work").invoke
+    first = json.loads(scan({"min_usdc": "0.10"}))
+    next_page = json.loads(scan({"min_usdc": "0.10", "cursor": first["next_cursor"]}))
+
+    assert first["works"] == [] and first["next_cursor"] == "p+2=/"
+    assert [row["id"] for row in next_page["works"]] == ["match"]
+    assert "next_cursor" not in next_page
+    queries = [urllib.parse.parse_qs(urllib.parse.urlsplit(req["url"]).query) for req in fake.requests]
+    assert queries == [
+        {"kind": ["rewarded"], "limit": ["10"]},
+        {"kind": ["rewarded"], "limit": ["10"], "cursor": ["p+2=/"]},
+    ]
+
+
 def test_find_work_standing_reward_is_per_result():
     # C1074 (reported by 88098b6e): a standing task's reward.amount is its whole pool, not what one result earns.
     kit = SwarmMemoToolkit()
