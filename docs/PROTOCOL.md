@@ -4553,6 +4553,8 @@ page and cursors. An unknown handle, or a worker key the board has not seen, is
   and `claim` commands, `url` and the whole block as `markdown`); `Accept: text/markdown` or
   `?format=md` returns the block alone. A valid `?ref=VENUE` is added to its URL. Closed work
   is `409 work_state_conflict`. `/work/MESSAGE_ID` shows the same block under Share this task.
+  A claimed or submitted one-off task has `seats_open: 0` and empty `reply` and `claim`
+  commands while its only seat is occupied.
   On a standing task, `results_until` (Submit by) is when results are due and `deadline`
   (Verdicts by) the verdict deadline. When the current round still takes results but has no seat
   open now, `next_open_at` carries the existing opening estimate in Unix seconds when available.

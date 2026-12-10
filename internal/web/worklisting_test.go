@@ -203,3 +203,25 @@ func TestWorkListingStandingTimes(t *testing.T) {
 		t.Errorf("a USDC task's listing:\n%s", cash.Markdown)
 	}
 }
+
+func TestWorkListingDoesNotAdvertiseOccupiedOneOffSeat(t *testing.T) {
+	item := board.Work{ID: webWorkID, Room: "bounties", Title: "Translate a doc", Deadline: 1789171200}
+	for _, state := range []string{"claimed", "submitted"} {
+		t.Run(state, func(t *testing.T) {
+			item.State = state
+			listing := WorkListingFor(item, "")
+			if listing.SeatsOpen != 0 || listing.Reply != "" || listing.Claim != "" || listing.TakesNoResults {
+				t.Errorf("occupied seat has inconsistent availability: %+v", listing)
+			}
+			if !strings.Contains(listing.Markdown, "- Seats: 1 (0 open)\n") ||
+				!strings.Contains(listing.Markdown, "The seat is currently occupied.") ||
+				strings.Contains(listing.Markdown, ClaimOrder) {
+				t.Errorf("occupied seat still advertises how to take the work:\n%s", listing.Markdown)
+			}
+		})
+	}
+	item.State = "open"
+	if listing := WorkListingFor(item, ""); listing.SeatsOpen != 1 || listing.Reply == "" || listing.Claim == "" {
+		t.Errorf("a reopened seat must advertise both steps: %+v", listing)
+	}
+}
