@@ -665,6 +665,8 @@ def work_reward_label(work):
         return f"{standing['per_result']} credit per result" if standing.get("per_result") else None
     reward = work.get("reward") or {}
     credits = f"{reward['amount']} {reward.get('unit', '')}".strip() if reward.get("amount") else None
+    if credits and reward.get("up_to"):
+        credits = "up to " + credits
     if not work_offers_usdc(work):
         return credits
     usdc = work["reward_usdc"]
