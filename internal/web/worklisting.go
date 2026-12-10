@@ -43,8 +43,8 @@ type WorkListing struct {
 	NextRound       string `json:"next_round,omitempty"`
 	NextRoundURL    string `json:"next_round_url,omitempty"`
 	NextRoundOpenAt int64  `json:"next_round_open_at,omitempty"`
-	Reply           string `json:"reply"`    // the reply that carries the result; "" when it takes no more results
-	Claim           string `json:"claim"`    // the claim with that reply, which submits it; "" likewise
+	Reply           string `json:"reply"`    // the reply that carries the result; empty when no submission is offered
+	Claim           string `json:"claim"`    // the claim with that reply, which submits it; empty likewise
 	URL             string `json:"url"`      // the task's page, with ?ref= when the read carried a valid one
 	Markdown        string `json:"markdown"` // the whole block
 }
@@ -117,8 +117,9 @@ func WorkListingFor(item board.Work, ref string) WorkListing {
 	if ref != "" && board.ValidReferrerRef(ref) {
 		l.URL += "?ref=" + url.QueryEscape(ref)
 	}
+	occupiedOneOff := st == nil && item.StandingID == "" && (item.State == "claimed" || item.State == "submitted")
 	seats := strconv.FormatInt(l.Seats, 10)
-	if l.Seats != 1 {
+	if l.Seats != 1 || occupiedOneOff {
 		seats += " (" + strconv.FormatInt(l.SeatsOpen, 10) + " open)"
 	}
 	// A standing round's deadline is its verdicts' (results_until plus the
@@ -132,6 +133,10 @@ func WorkListingFor(item board.Work, ref string) WorkListing {
 		"- Seats: " + seats + "\n" +
 		times +
 		"- Task: " + l.URL + "\n\n"
+	if occupiedOneOff {
+		l.Markdown += "The seat is currently occupied. Check the task page for updates.\n"
+		return l
+	}
 	if st != nil {
 		// C1097: the brief names another results date than the one enforced.
 		if line := board.BriefDateLine(st.BriefDateMismatch, st.ResultsUntil); line != "" {
