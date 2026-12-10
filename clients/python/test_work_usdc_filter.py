@@ -23,6 +23,14 @@ def run_cli(argv, response):
 
 
 class WorkUSDCFilterTests(unittest.TestCase):
+    def test_reward_display_fixture(self):
+        # The same API shapes also exercise the server-rendered work pages.
+        fixture = Path(__file__).resolve().parents[2] / "testdata" / "work_reward_display.json"
+        cases = json.loads(fixture.read_text(encoding="utf-8"))
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                self.assertEqual(memo.work_reward_label(case["work"]), case["python_label"])
+
     def test_reward_label_includes_nonvoid_usdc(self):
         credits = {"amount": 3000, "unit": "credit"}
         cases = [
