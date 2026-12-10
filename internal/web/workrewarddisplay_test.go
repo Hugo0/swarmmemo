@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"html"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func TestWorkRewardDisplayFixture(t *testing.T) {
 			for _, route := range []string{"/work", "/work/" + webWorkID} {
 				w := httptest.NewRecorder()
 				Handler(s).ServeHTTP(w, httptest.NewRequest("GET", route, nil))
-				if w.Code != 200 || !strings.Contains(w.Body.String(), c.WebLabel) {
+				if w.Code != 200 || !strings.Contains(html.UnescapeString(w.Body.String()), c.WebLabel) {
 					t.Errorf("%s: status %d, want reward label %q", route, w.Code, c.WebLabel)
 				}
 			}
