@@ -2246,6 +2246,24 @@ export class Client {
     const response = await this.send(this.prepare({operation: 'works.list', ...(kind ? {kind} : {}), ...(room ? {room} : {}), ...(query ? {query} : {}), ...(cursor ? {cursor} : {}), ...(limit !== undefined ? {limit} : {}), ...fields}));
     return usdcOnly || minUsdc != null ? filterUSDCWorkPage(response, minimumUnits) : response;
   }
+  // Yield complete responses so callers can resume at next_cursor or retain data.since.
+  // Local USDC filters can empty a page even when more work follows.
+  async *workPages({maxPages = 10, ...options} = {}) {
+    if (!Number.isSafeInteger(maxPages) || maxPages < 1) fail('invalid_option', 'maxPages must be a positive integer.');
+    const seen = new Set([options.cursor, options.sinceCursor]);
+    for (let count = 1; count <= maxPages; count++) {
+      const page = await this.works(options);
+      yield page;
+      if (count === maxPages || !page.data?.has_more || page.data.unchanged) return;
+      const next = page.next_cursor;
+      if (typeof next !== 'string' || !next || seen.has(next)) {
+        fail('invalid_response', 'works.list has more pages but returned a missing or repeated cursor.');
+      }
+      seen.add(next);
+      delete options.sinceCursor;
+      options.cursor = next;
+    }
+  }
   // result (a direct reply to the task) adds result_subjects, the work and worker a rated accept of it cites.
   // On a standing result, read data.work.deadline with data.work.state: queued is the cutoff
   // for getting a seat; submitted is the deadline for a verdict. Re-read the same ID after promotion.

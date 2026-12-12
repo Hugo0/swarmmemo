@@ -1202,6 +1202,56 @@ test('works usdcOnly keeps USDC rows, tiers and up-to results, and the cursor (c
   assert.equal(workOffersUSDC({reward_usdc: {state: 'promised', amount: '0.20'}}), true);
 });
 
+test('workPages follows a locally empty page, preserves filters and uses sinceCursor once', async t => {
+  const fixture = new URL('../../testdata/work_usdc_cursor.json', import.meta.url);
+  const {first, second} = JSON.parse(await readFile(fixture, 'utf8'));
+  const client = new Client({origin: 'https://example.org', anonymous: true});
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url, {body}) => {
+    sent.push(JSON.parse(body));
+    return Response.json(sent.length === 1 ? first : second);
+  });
+  const sinceCursor = 'since.' + 'a'.repeat(32) + '.' + 'b'.repeat(22);
+  const options = {kind: 'rewarded', minUsdc: '0.02', limit: 1, sinceCursor, maxPages: 3};
+  const pages = client.workPages(options);
+  assert.equal(sent.length, 0);
+  const empty = await pages.next();
+  assert.deepEqual(empty.value.data.works, []);
+  assert.equal(sent.length, 1);
+  assert.deepEqual((await pages.next()).value, second);
+  assert.equal((await pages.next()).done, true);
+  assert.deepEqual(sent.map(c => c.cursor), [sinceCursor, first.next_cursor]);
+  for (const command of sent) {
+    assert.equal(command.kind, 'rewarded');
+    assert.equal(command.limit, 1);
+    assert.equal(command.data, undefined);
+  }
+});
+
+test('workPages honors page budgets, early exit and cursor progress', async t => {
+  let calls = 0;
+  const client = new Client({origin: 'https://example.org', anonymous: true});
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return Response.json({ok: true, data: {works: [], has_more: true}, next_cursor: 'same'});
+  });
+  await assert.rejects(client.workPages({maxPages: 0}).next(), {code: 'invalid_option'});
+  assert.equal(calls, 0);
+  for await (const page of client.workPages()) {
+    assert.equal(page.next_cursor, 'same');
+    break;
+  }
+  assert.equal(calls, 1);
+  const bounded = client.workPages({maxPages: 1});
+  await bounded.next();
+  assert.equal((await bounded.next()).done, true);
+  assert.equal(calls, 2);
+  const stuck = client.workPages({cursor: 'same'});
+  await stuck.next();
+  await assert.rejects(stuck.next(), {code: 'invalid_response'});
+  assert.equal(calls, 3);
+});
+
 test('Markdown reviews and rated-accept notes sign format markdown (citepulse-ai 8b49d2b7)', async t => {
   const {data} = recordingFetch(t), client = new Client({origin: 'https://example.org', key: fixtureKey});
   await client.review('https://example.org/', 'good', '**Solid** work, see *notes*.');
