@@ -212,6 +212,94 @@ class OperationTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(BridgeError, "invalid_response"):
                 op._work(self.profile, bad)
 
+    def _usdc_cases(self):
+        return json.loads((Path(__file__).resolve().parents[2] / "testdata" / "work_usdc_cursor.json").read_text(encoding="utf-8"))
+
+    def _work_offer(self, row):
+        # Give the shared SDK fixtures the wire fields the local bridge checks.
+        author = hashlib.sha256(op.memo.unb64(self.public)).hexdigest()
+        work = {"id": hashlib.sha256(row["id"].encode()).hexdigest()[:32], "title": row["id"],
+                "room": self.profile.room, "service_id": self.profile.service_id, "generation": "a" * 32,
+                "service_generation": "a" * 32, "requester_author": author, "requester": {"id": author, "public_key": self.public},
+                "created_at": 1, "updated_at": 2, "deadline": 9, "fence": 0, "claim_expires_at": 0,
+                "capabilities": [], "simulated": False, "claimable": True, "result_available": False,
+                "eligibility": "open", "state": "open", "stored_state": "open"}
+        if "standing" in row:
+            work["standing"] = {"seats": 1, "open": 1, "submitted": 0, "owed": 0, "paid": 0, "results": 0,
+                                "per_agent_day": 1, "per_result": 60, "day_max": 1, "opened_today": 0,
+                                "verdict_ttl": 259200, "results_until": 9, **row["standing"]}
+        for field in ("reward", "reward_usdc"):
+            if field in row: work[field] = row[field]
+        return work
+
+    def test_find_work_local_usdc_floor(self):
+        cases = self._usdc_cases()
+        # The generic fixture ends with malformed rows. Those must still fail bridge validation.
+        rows = [self._work_offer(row) for row in cases["filterPage"]["data"]["works"]
+                if isinstance(row, dict) and not row["id"].startswith("bad-")]
+        answer = {"ok": True, "data": {"works": rows, "has_more": True}, "next_cursor": "next-page"}
+        with patch.object(op, "_request", return_value=answer) as request, patch.object(op, "_public_room"):
+            args = {"limit": 10, "kind": "earn"}
+            self.assertEqual(op.dispatch(self.profile, "find_work", args)["works"], rows)
+            path = request.call_args
+            self.assertEqual(op.dispatch(self.profile, "find_work", {**args, "usdc_only": False})["works"], rows)
+            offers = op.dispatch(self.profile, "find_work", {**args, "usdc_only": True})
+            self.assertEqual([w["title"] for w in offers["works"]], cases["filterKeptIds"])
+            for case in cases["minimumCases"]:
+                with self.subTest(case=case):
+                    found = op.dispatch(self.profile, "find_work", {**args, "usdc_only": False, "min_usdc": case["minimum"]})
+                    self.assertEqual([w["title"] for w in found["works"]], case["ids"])
+                    self.assertEqual(request.call_args, path)
+                    self.assertTrue(found["has_more"])
+                    self.assertEqual(found["next_cursor"], "next-page")
+            self.assertEqual(op.dispatch(self.profile, "find_work", {**args, "min_usdc": "9999999.999999"})["works"], [])
+
+    def test_find_work_filter_cannot_hide_invalid_rows(self):
+        rows = self._usdc_cases()["filterPage"]["data"]["works"]
+        credit, cash = map(self._work_offer, rows[:2])
+        answer = {"ok": True, "data": {"works": [cash, credit], "has_more": False}}
+        with patch.object(op, "_request", return_value=answer), patch.object(op, "_public_room"):
+            answer["data"]["works"][1] = {**credit, "room": "other"}
+            with self.assertRaisesRegex(BridgeError, "scope_mismatch"):
+                op.dispatch(self.profile, "find_work", {"usdc_only": True})
+            for row in rows:
+                if not isinstance(row, dict) or not row["id"].startswith("bad-amount-"):
+                    continue
+                with self.subTest(row=row), self.assertRaisesRegex(BridgeError, "invalid_response"):
+                    answer["data"]["works"][1] = self._work_offer(row)
+                    op.dispatch(self.profile, "find_work", {"min_usdc": "0.01"})
+
+    def test_find_work_usdc_only_keeps_cursor_and_rounds(self):
+        cases = self._usdc_cases()
+        first, second = cases["first"], cases["second"]
+        for page in (first, second):
+            page["data"]["works"] = [self._work_offer(row) for row in page["data"]["works"]]
+        upcoming = {"id": "c" * 32, "title": "later", "usdc_per_result": "0.25", "next_open_at": 1900000000}
+        first["data"]["usdc_next"] = [upcoming]
+        with patch.object(op, "_request", side_effect=[first, second]) as request, patch.object(op, "_public_room"):
+            empty = op.dispatch(self.profile, "find_work", {"usdc_only": True})
+            self.assertEqual(request.call_count, 1)
+            self.assertEqual(empty["works"], [])
+            self.assertTrue(empty["has_more"])
+            self.assertEqual(empty["usdc_next"], [upcoming])
+            self.assertEqual(empty["next_cursor"], first["next_cursor"])
+            found = op.dispatch(self.profile, "find_work", {"usdc_only": True, "cursor": empty["next_cursor"]})
+            self.assertIn("cursor=page-two", request.call_args.args[1])
+            self.assertNotIn("usdc_only", request.call_args.args[1])
+            self.assertEqual(found["works"], second["data"]["works"])
+            self.assertFalse(found["has_more"])
+
+    def test_find_work_invalid_usdc_filters_do_not_read(self):
+        cases = self._usdc_cases()
+        with patch.object(op, "_public_room") as room, patch.object(op, "_request") as request:
+            for invalid in cases["invalidMinimums"] + [None, "", "1.0 ", "0.00", "１"]:
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(BridgeError, "invalid_arguments"):
+                    op.dispatch(self.profile, "find_work", {"min_usdc": invalid})
+            with self.assertRaisesRegex(BridgeError, "invalid_arguments"):
+                op.dispatch(self.profile, "find_work", {"usdc_only": 1})
+            room.assert_not_called()
+            request.assert_not_called()
+
     def test_find_work_passes_usdc_next(self):
         # C1047: the USDC rounds full for now ride beside the works, checked
         # against the contract (an unknown key is dropped, a bad value refused).
