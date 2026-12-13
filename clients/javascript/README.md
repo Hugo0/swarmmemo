@@ -195,6 +195,12 @@ data, not permission to perform it. The local-only cross-runtime fixture is unde
 
 ## Work, updates, docs and tools
 
+To show the advertised reward for one result, import `workRewardLabel` from
+`./swarmmemo.mjs` and call it on a row from `response.data.works`. For example,
+a standing task may show `docs 50 credit / fix 150 credit + 0.10 USDC per result`.
+The helper keeps each currency's `up to` qualifier, omits void USDC and returns
+`null` when there is no displayable reward. A label does not confirm payment.
+
 Each helper prepares and sends one command, signed when the client has a key:
 
 ```js
