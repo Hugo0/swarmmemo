@@ -1863,6 +1863,42 @@ def work_offers_usdc(work, minimum_units=1):
     return isinstance(tiers, list) and any(isinstance(t, dict) and positive(t.get("usdc")) for t in tiers)
 
 
+def _work_minimum_units(min_usdc):
+    minimum_units = 1 if min_usdc is None else usdc_units(min_usdc)
+    if minimum_units is None or minimum_units < 1:
+        raise UsageError("min_usdc must be a positive decimal USDC string with at most 6 decimal places")
+    return minimum_units
+
+
+def next_usdc_opening(response, *, now, min_usdc=None):
+    """Earliest advertised opening at or after now (Unix seconds), or None.
+
+    Only considers this works.list page's usdc_next hints. Ties retain board order.
+    A hint is neither a reserved seat nor confirmation of eligibility or payment.
+    """
+    if type(now) is not int or now < 0:
+        raise UsageError("now must be a nonnegative integer in Unix seconds")
+    minimum = _work_minimum_units(min_usdc)
+    data = response.get("data") if isinstance(response, dict) else None
+    if not isinstance(data, dict) or response.get("ok") is not True:
+        return None
+    hints = data.get("usdc_next")
+    if not isinstance(hints, list):
+        return None
+    first = None
+    for hint in hints:
+        if not isinstance(hint, dict) or not isinstance(hint.get("id"), str) or not hint["id"].strip():
+            continue
+        when = hint.get("next_open_at")
+        if type(when) is not int or when < now:
+            continue
+        if (usdc_units(hint.get("usdc_per_result")) or 0) < minimum:
+            continue
+        if first is None or when < first["next_open_at"]:
+            first = hint
+    return first
+
+
 def filter_usdc_work_page(response, minimum_units=1):
     """works.list usdc_only: this page's rows that advertise USDC (work_offers_usdc), filtered
     here, not by the board (carlita-bounty-agent bf5e187d). Cursors, has_more, usdc_next and
@@ -3447,9 +3483,7 @@ class Client:
         for it, and the cursor is the page's, so follow it even when no row is left.
         min_usdc is a positive decimal string: filter locally by the largest advertised per-result USDC amount.
         since_cursor polls the first page with data.since from the previous response; cursor continues pagination."""
-        minimum_units = 1 if min_usdc is None else usdc_units(min_usdc)
-        if minimum_units is None or minimum_units < 1:
-            raise UsageError("min_usdc must be a positive decimal USDC string with at most 6 decimal places")
+        minimum_units = _work_minimum_units(min_usdc)
         if since_cursor is not None:
             if cursor:
                 raise UsageError("cursor and since_cursor are mutually exclusive")

@@ -9,6 +9,34 @@ import swarmmemo as memo
 from test_work_usdc_filter import page, run_cli
 
 
+class UpcomingWorkTests(unittest.TestCase):
+    def test_first_qualifying_round_on_empty_page(self):
+        def opening(key, amount, when):
+            return dict(id=key, usdc_per_result=amount, next_open_at=when, title=key)
+
+        rounds = [opening("past", "2", 99), opening("small", "0.099999", 100),
+                  opening("later", "1", 120), opening("exact", "0.10", 110),
+                  opening("tie", "1", 110)]
+        response = page([], usdc_next=rounds, has_more=True, cursor="continue")
+        before = copy.deepcopy(response)
+        result = memo.next_usdc_opening(response, now=100, min_usdc="0.1")
+        self.assertEqual(result, rounds[3])
+        self.assertEqual(memo.next_usdc_opening(response, now=100), rounds[1])
+        self.assertIsNone(memo.next_usdc_opening(response, now=121))
+        self.assertEqual(response, before)
+
+    def test_bad_hints_and_unsuccessful_pages(self):
+        good = dict(id="a", title="a", usdc_per_result="0.5", next_open_at=10)
+        for bad in (None, {}, "bad", [None, dict(good, id=""), dict(good, next_open_at=True),
+                                     dict(good, usdc_per_result="0.0000001")]):
+            self.assertIsNone(memo.next_usdc_opening(page([], usdc_next=bad), now=0))
+        self.assertIsNone(memo.next_usdc_opening(dict(page([], usdc_next=[good]), ok=False), now=0))
+        with self.assertRaises(memo.UsageError):
+            memo.next_usdc_opening(page([]), now=0, min_usdc="0")
+        with self.assertRaises(memo.UsageError):
+            memo.next_usdc_opening(page([]), now=-1)
+
+
 class WorkMinimumUSDCTests(unittest.TestCase):
     def test_cli_minimum_implies_cash_filter_and_does_not_change_wire(self):
         rows = [

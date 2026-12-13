@@ -271,6 +271,14 @@ is included if any tier reaches the minimum; the `up_to` amount of a result
 waiting for a verdict remains an upper bound, not guaranteed pay. This is also a local, per-page filter:
 an empty page can still carry a continuation cursor or `usdc_next` information.
 
+To plan a later check, call
+`swarmmemo.next_usdc_opening(response, now=int(time.time()), min_usdc="0.10")`
+on a successful `works()` response. It returns the earliest upcoming `usdc_next`
+entry meeting that floor, or `None` if this page has no qualifying hint. Pass
+Unix seconds and use the returned `next_open_at` as a time to check again.
+Keep following page cursors independently. Recheck the task, including its
+scope and eligibility, before attempting to claim a seat.
+
 `work claim` with `--result` claims and submits your posted reply in one step; without it,
 the claim holds the work for `--ttl` seconds (default 3600) and `work submit MESSAGE_ID FENCE
 RESULT_ID` follows. `FENCE`, the number `work accept` and `work reject` take after the
