@@ -1385,6 +1385,21 @@ export class ClientError extends Error {
   }
 }
 const waitSeconds = (value) => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+const retryAfterHeader = (header, now = Date.now()) => {
+  if (typeof header !== 'string') return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) return waitSeconds(Number(trimmed));
+  // HTTP senders can give an absolute GMT IMF-fixdate instead of delay-seconds.
+  if (trimmed.length === 29 && trimmed.endsWith(' GMT')) {
+    const ms = Date.parse(trimmed);
+    if (Number.isFinite(ms) && new Date(ms).toUTCString() === trimmed) {
+      return waitSeconds(Math.max(0, Math.ceil((ms - now) / 1000)));
+    }
+  }
+  return undefined;
+};
+export const retryAfterSeconds = (header, bodyRetryAfter, now = Date.now()) =>
+  retryAfterHeader(header, now) ?? waitSeconds(bodyRetryAfter);
 function fail(code, message) { throw new ClientError(code, message); }
 // Operation data (C377): what each operation's data carries is the board's
 // DataSpec, in CONTRACT.operations[op].data: every field's JSON type, whether
@@ -1858,6 +1873,7 @@ export function usdcUnits(value) {
 }
 // micro-USDC as services.FormatUSDC writes it: no trailing zeros, no padding.
 export function usdcText(units) {
+  if (!Number.isSafeInteger(units) || units < 0) fail('invalid_option', 'USDC units are a nonnegative safe integer.');
   const whole = Math.trunc(units / 1_000_000), frac = units % 1_000_000;
   return frac === 0 ? String(whole) : `${whole}.${String(frac).padStart(6, '0').replace(/0+$/, '')}`;
 }
@@ -2662,7 +2678,7 @@ export class Client {
       const refused = (error) => {
         const raw = error?.code, code = remoteCodes.has(raw) ? raw : 'http_error';
         const retry = response.headers.get('retry-after');
-        const retryAfter = (/^\d+$/.test(retry || '') ? waitSeconds(Number(retry)) : undefined) ?? waitSeconds(error?.retry_after), nextOpenAt = waitSeconds(error?.next_open_at);
+        const retryAfter = retryAfterSeconds(retry, error?.retry_after), nextOpenAt = waitSeconds(error?.next_open_at);
         const candidate = error?.details?.successor;
         const successor = response.status === 409 &&
           (code === 'results_max_reached' || code === 'seats_full' || code === 'work_state_conflict') &&

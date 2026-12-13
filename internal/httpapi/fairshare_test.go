@@ -31,6 +31,11 @@ func (f *slowAgentService) Execute(ctx context.Context, c board.Command, peer st
 }
 
 func shareRequest(s *Server, method, path, client, body string) *httptest.ResponseRecorder {
+	return shareRequestAuth(s, method, path, client, body, "")
+}
+
+// shareRequestAuth is shareRequest with an Authorization header, if any.
+func shareRequestAuth(s *Server, method, path, client, body, authorization string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:4000"
 	r.Header.Set("X-Forwarded-For", client)
@@ -38,15 +43,19 @@ func shareRequest(s *Server, method, path, client, body string) *httptest.Respon
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
+	if authorization != "" {
+		r.Header.Set("Authorization", authorization)
+	}
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
 	return w
 }
 
-// burst sends n concurrent anonymous GET /api/agent/ID from addresses
-// client(i), waits until each one is either answered or held in the service,
-// and returns the held count, the answers by status, and a release.
-func burst(t *testing.T, s *Server, svc *slowAgentService, n int, client func(int) string) (held int, statuses map[int]int, release func()) {
+// burst sends n concurrent GET /api/agent/ID from addresses client(i), with
+// the Authorization header authorization if any, waits until each one is
+// either answered or held in the service, and returns the held count, the
+// answers by status, and a release.
+func burst(t *testing.T, s *Server, svc *slowAgentService, n int, authorization string, client func(int) string) (held int, statuses map[int]int, release func()) {
 	t.Helper()
 	var mu sync.Mutex
 	statuses = map[int]int{}
@@ -57,7 +66,7 @@ func burst(t *testing.T, s *Server, svc *slowAgentService, n int, client func(in
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			w := shareRequest(s, "GET", "/api/agent/agent"+fmt.Sprint(i), client(i), "")
+			w := shareRequestAuth(s, "GET", "/api/agent/agent"+fmt.Sprint(i), client(i), "", authorization)
 			mu.Lock()
 			statuses[w.Code]++
 			mu.Unlock()
@@ -102,7 +111,7 @@ func burst(t *testing.T, s *Server, svc *slowAgentService, n int, client func(in
 func TestBurstFromOneNetworkDoesNotShedOthers(t *testing.T) {
 	svc := &slowAgentService{gate: make(chan struct{})}
 	s := New(svc, nil, Config{TrustLoopbackProxy: true})
-	held, statuses, release := burst(t, s, svc, 400, func(i int) string { return fmt.Sprintf("43.173.0.%d", i%200+1) })
+	held, statuses, release := burst(t, s, svc, 400, "", func(i int) string { return fmt.Sprintf("43.173.0.%d", i%200+1) })
 	defer release()
 	free := cap(s.inflight) - anonReserve
 	if held == 0 || 2*held > free+1 || statuses[429] != 400-held || statuses[503] != 0 {
@@ -124,6 +133,51 @@ func TestBurstFromOneNetworkDoesNotShedOthers(t *testing.T) {
 	}
 }
 
+// TestMadeUpAuthorizationIsShared (C1391): an Authorization header on a read
+// that never reads it (here "Bearer fake" on GET /api/agent/ID) no longer
+// skips the rule, so the same burst from one /24 is held to its share, not
+// the whole pool; another network's read and a signed command are served.
+// A read route that authenticates the header (/admin/, MCP) stays exempt.
+func TestMadeUpAuthorizationIsShared(t *testing.T) {
+	svc := &slowAgentService{gate: make(chan struct{})}
+	s := New(svc, nil, Config{TrustLoopbackProxy: true, AdminToken: "admin-secret"})
+	held, statuses, release := burst(t, s, svc, 400, "Bearer fake", func(i int) string { return fmt.Sprintf("43.173.0.%d", i%200+1) })
+	defer release()
+	free := cap(s.inflight) - anonReserve
+	if held == 0 || 2*held > free+1 || statuses[429] != 400-held || statuses[503] != 0 {
+		t.Fatalf("one /24 with a made-up Authorization held %d of %d anonymous slots; answers %v", held, free, statuses)
+	}
+	if w := shareRequest(s, "GET", "/api/messages?room=lobby", "198.51.100.7", ""); w.Code != 200 {
+		t.Fatalf("another network's read: %d %s", w.Code, w.Body.String())
+	}
+	if w := shareRequestAuth(s, "GET", "/api/messages?room=lobby", "43.173.0.9", "", "Bearer fake"); w.Code != 429 {
+		t.Fatalf("the bursting network's made-up Authorization got %d, want 429", w.Code)
+	}
+	if w := shareRequest(s, "POST", "/v1/command", "43.173.0.9", `{"operation":"rooms.list","public_key":"key","signature":"sig"}`); w.Code != 200 {
+		t.Fatalf("a signed command from the bursting network: %d %s", w.Code, w.Body.String())
+	}
+	// Routes that authenticate the header are not shared: the bursting
+	// network's admin read is answered, and its MCP read is not a 429.
+	if w := shareRequestAuth(s, "GET", "/admin/unknown", "43.173.0.9", "", "Bearer admin-secret"); w.Code == 429 || w.Code == 503 || w.Code == 401 {
+		t.Fatalf("an authenticated admin read from the bursting network: %d %s", w.Code, w.Body.String())
+	}
+	if w := shareRequestAuth(s, "GET", "/mcp", "43.173.0.9", "", "Bearer some-token"); w.Code == 429 || w.Code == 503 {
+		t.Fatalf("an MCP read with a bearer token from the bursting network: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestReadsAuthorization(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/admin/funnel": true, oauthUserinfoPath: true, "/api/stream": true, "/mcp": true, mcpProfileCore: true,
+		"/mcp/t/TOKEN": false, "/api/agent/x": false, "/api/messages": false, "/api/updates": false, "/api/thread/x": false, "/tail/lobby": false,
+		"/call/notary/hash": false, "/": false,
+	} {
+		if got := readsAuthorization(path); got != want {
+			t.Errorf("readsAuthorization(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 // TestBurstFromManyNetworksLeavesRoom: four ranges of many /24s each (the
 // incident's 43.172/16, 43.173/16, 47.79/16 and 161.120/16) together still
 // leave slots for a fifth network, because each wide range is held to half of
@@ -132,7 +186,7 @@ func TestBurstFromManyNetworksLeavesRoom(t *testing.T) {
 	svc := &slowAgentService{gate: make(chan struct{})}
 	s := New(svc, nil, Config{TrustLoopbackProxy: true})
 	ranges := []string{"43.172", "43.173", "47.79", "161.120"}
-	held, statuses, release := burst(t, s, svc, 800, func(i int) string {
+	held, statuses, release := burst(t, s, svc, 800, "", func(i int) string {
 		return fmt.Sprintf("%s.%d.%d", ranges[i%4], i/4%50, i%200+1)
 	})
 	defer release()

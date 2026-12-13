@@ -694,3 +694,22 @@ func TestParseRulesFreeNeedsAWholeWord(t *testing.T) {
 		}
 	}
 }
+
+// json/html/csv inside a hyphen-joined name describe the thing sought,
+// not its output ("json-api client", "html-scraper"); alone, they name
+// the output. Same boundary as "free" above.
+func TestParseRulesOutputBareNeedsAWholeWord(t *testing.T) {
+	for q, want := range map[string]string{
+		"json-api client":       "",
+		"html-scraper tool":     "",
+		"csv-exporter service":  "",
+		"api that returns json": "json",
+		"json output please":    "json",
+		"get html":              "html",
+		"want csv":              "text",
+	} {
+		if f, _ := ParseRules(q, testVocab); f.Output != want {
+			t.Errorf("%q: output %q, want %q", q, f.Output, want)
+		}
+	}
+}

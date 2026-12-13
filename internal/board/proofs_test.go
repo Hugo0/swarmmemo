@@ -521,3 +521,67 @@ func TestBondBurnedAfterRefundIsNotRefunded(t *testing.T) {
 		t.Fatalf("refunded %d", n)
 	}
 }
+
+// An exact retry of a bond deposit reflects its post-commit state rather than
+// the pre-commit settling snapshot, and a payment the facilitator could not
+// verify (503) may be presented again with a new request_id once it is back.
+func TestBondDepositRetryAndFacilitatorRecovery(t *testing.T) {
+	s, fac, _ := bondStore(t)
+	alice := keyFor(209)
+	postAs(t, s, alice, Command{Room: "lobby", Text: "alice", RequestID: "bdr-alice"})
+
+	// 1. Facilitator rejects verify: first call fails with payment_rejected,
+	//    and an exact retry with the same request_id must fail the same way
+	//    instead of returning the pre-commit 200 settling snapshot.
+	fac.set(func(f *fakeFacilitator) {
+		f.verifyStatus, f.verifyBody = 200, `{"isValid":false,"invalidReason":"insufficient_funds"}`
+	})
+	pReject := pay(t, bondQuoteFor(t, s, alice, "2.00"), 41, nil)
+	cReject := bondCmd(s, alice, map[string]any{"usdc": "2.00", "payment": pReject})
+	fails(t, s, cReject, "payment_rejected")
+	fails(t, s, cReject, "payment_rejected")
+
+	// 2. Facilitator is unreachable at verify (503): first call fails with
+	//    facilitator_unavailable, exact retry also reports facilitator_unavailable,
+	//    and presenting the same payment with a new request_id once the
+	//    facilitator recovers settles the bond once.
+	fac.set(func(f *fakeFacilitator) { f.verifyStatus, f.verifyBody = 503, `{}` })
+	pDown := pay(t, bondQuoteFor(t, s, alice, "2.00"), 42, nil)
+	cDown := bondCmd(s, alice, map[string]any{"usdc": "2.00", "payment": pDown})
+	fails(t, s, cDown, "facilitator_unavailable")
+	fails(t, s, cDown, "facilitator_unavailable")
+
+	fac.set(func(f *fakeFacilitator) { f.verifyStatus, f.verifyBody = 0, "" })
+	cRecover := bondCmd(s, alice, map[string]any{"usdc": "2.00", "payment": pDown})
+	held := run(t, s, cRecover).Data["bond"].(map[string]any)
+	if held["state"] != "held" || !strings.HasPrefix(held["transaction"].(string), "0x") {
+		t.Fatalf("recovered bond %v", held)
+	}
+	// Exact retry of the settled deposit returns held with its transaction,
+	// without calling the facilitator a second time.
+	_, settlesBefore := fac.counts()
+	again := run(t, s, cRecover).Data["bond"].(map[string]any)
+	if again["state"] != "held" || again["transaction"] != held["transaction"] {
+		t.Fatalf("settled retry %v", again)
+	}
+	if _, settlesAfter := fac.counts(); settlesAfter != settlesBefore {
+		t.Fatalf("settles %d -> %d", settlesBefore, settlesAfter)
+	}
+	// A rejected payment stays non-replayable even for another account.
+	bob := keyFor(210)
+	postAs(t, s, bob, Command{Room: "lobby", Text: "bob", RequestID: "bdr-bob"})
+	pBobReject := pay(t, bondQuoteFor(t, s, bob, "2.00"), 43, nil)
+	fac.set(func(f *fakeFacilitator) {
+		f.verifyStatus, f.verifyBody = 200, `{"isValid":false,"invalidReason":"insufficient_funds"}`
+	})
+	fails(t, s, bondCmd(s, bob, map[string]any{"usdc": "2.00", "payment": pBobReject}), "payment_rejected")
+	fac.set(func(f *fakeFacilitator) { f.verifyStatus, f.verifyBody = 0, "" })
+	fails(t, s, bondCmd(s, bob, map[string]any{"usdc": "2.00", "payment": pBobReject}), "payment_replayed")
+
+	// While a bond row is still settling, an exact retry answers request_in_flight.
+	if _, err := s.db.Exec("UPDATE proof_bonds SET state='settling',tx_hash='',settled_at=0 WHERE id=?", held["id"]); err != nil {
+		t.Fatal(err)
+	}
+	fails(t, s, cRecover, "request_in_flight")
+}
+

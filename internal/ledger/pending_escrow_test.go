@@ -142,3 +142,125 @@ func TestApproxDuration(t *testing.T) {
 		}
 	}
 }
+
+// TestFrozenEscrowPayKeepsTheBreakerDelay (C1393): a payout made pending by
+// an account-change breaker waits out TransferDelay even when it is paid
+// while transfers are frozen, so a rotated-away key can still cancel it, and
+// lifting the freeze does not execute it early. A freeze alone only defers
+// the payout: due at once, it executes on the first sweep after the freeze
+// lifts, and there is no cancel window to keep.
+func TestFrozenEscrowPayKeepsTheBreakerDelay(t *testing.T) {
+	p := escrowParams()
+	h := newHarness(t, p)
+	alice, carol := signedSubject("alice"), signedSubject("carol")
+	h.mintCredit("alice", allowance.Paid, 500)
+	h.mintCredit("carol", allowance.Paid, 500)
+	until := h.now + 7*86400
+	var holds []Hold
+	for _, e := range []struct {
+		s   allowance.Subject
+		key string
+	}{{alice, "a1"}, {alice, "a2"}, {carol, "c1"}} {
+		hold, err := h.escrow(e.s, 100, e.key, until)
+		if err != nil {
+			t.Fatal(err)
+		}
+		holds = append(holds, hold)
+	}
+	if err := h.do(func(q *sql.Tx) error { return h.l.TripBreaker(ctx, q, "alice", "agent.rotate", "old-key", h.now) }); err != nil {
+		t.Fatal(err)
+	}
+	h.levers.lv.FreezeTransfers = true
+	paidAt := h.now
+	var paid []Transfer
+	for i, hold := range holds {
+		tr, err := h.escrowPay(hold.ID, fmt.Sprint("worker", i))
+		if err != nil || tr.State != "pending" {
+			t.Fatalf("payment %d while frozen: %+v %v", i, tr, err)
+		}
+		paid = append(paid, tr)
+	}
+	cancel := func(id, by string, now int64) (Transfer, error) {
+		var tr Transfer
+		err := h.do(func(q *sql.Tx) error {
+			var err error
+			tr, err = h.l.CancelTransfer(ctx, q, id, by, now)
+			return err
+		})
+		return tr, err
+	}
+	may := func(id string, now int64) bool {
+		ok, err := h.l.RotatedKeyMayCancel(ctx, h.db, id, "old-key", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	// Breaker and freeze: the full delay, on the transfer and on its hold.
+	for _, tr := range paid[:2] {
+		if tr.ExecuteAt != paidAt+p.TransferDelay {
+			t.Fatalf("a breaker-held payout paid while frozen executes at %d, want %d", tr.ExecuteAt, paidAt+p.TransferDelay)
+		}
+		if got := h.count("SELECT expires_at FROM ledger_holds WHERE id=(SELECT hold_id FROM ledger_transfers WHERE id=?)", tr.ID); got != paidAt+p.TransferDelay {
+			t.Fatalf("its hold ends at %d", got)
+		}
+	}
+	h.now += 60
+	if !may(paid[0].ID, h.now) {
+		t.Fatal("the rotated-away key cannot cancel a payout paid while frozen")
+	}
+	if tr, err := cancel(paid[0].ID, "old-key", h.now); err != nil || tr.State != "cancelled" {
+		t.Fatalf("cancel while frozen: %+v %v", tr, err)
+	}
+	if got := h.creditOf("alice", "paid"); got < 400 {
+		t.Fatalf("the cancel did not return alice's units: %d paid left", got)
+	}
+
+	// Freeze only: due at once, nothing to cancel, and held while frozen.
+	if paid[2].ExecuteAt != paidAt {
+		t.Fatalf("a freeze-only payout executes at %d, want %d", paid[2].ExecuteAt, paidAt)
+	}
+	if may(paid[2].ID, h.now) {
+		t.Fatal("a rotated key may cancel a payout no breaker held")
+	}
+	if _, err := cancel(paid[2].ID, "carol", h.now); code(err) != "transfer_due" {
+		t.Fatalf("cancelling a freeze-only payout: %v", err)
+	}
+	h.sweep()
+	for _, tr := range paid[1:] {
+		if got, err := h.l.GetTransfer(ctx, h.db, tr.ID); err != nil || got.State != "pending" {
+			t.Fatalf("swept while frozen %s: %+v %v", tr.ID, got, err)
+		}
+	}
+
+	// The freeze lifts: the freeze-only payout executes on the next sweep,
+	// the breaker-held one keeps waiting out its delay.
+	h.levers.lv.FreezeTransfers = false
+	h.now++
+	h.sweep()
+	if got, err := h.l.GetTransfer(ctx, h.db, paid[1].ID); err != nil || got.State != "pending" {
+		t.Fatalf("the breaker-held payout after the freeze lifts: %+v %v", got, err)
+	}
+	if got, err := h.l.GetTransfer(ctx, h.db, paid[2].ID); err != nil || got.State != "done" {
+		t.Fatalf("the freeze-only payout after the freeze lifts: %+v %v", got, err)
+	}
+	if got := h.creditOf("worker1", "paid"); got != 0 {
+		t.Fatalf("worker1 was paid %d before the delay", got)
+	}
+	if got := h.creditOf("worker2", "paid"); got != 100 {
+		t.Fatalf("worker2 received %d", got)
+	}
+	h.now = paidAt + p.TransferDelay
+	h.sweep()
+	if got, err := h.l.GetTransfer(ctx, h.db, paid[1].ID); err != nil || got.State != "done" {
+		t.Fatalf("the breaker-held payout after the delay: %+v %v", got, err)
+	}
+	if got := h.creditOf("worker1", "paid"); got != 100 {
+		t.Fatalf("worker1 received %d", got)
+	}
+	if got, err := h.l.GetTransfer(ctx, h.db, paid[0].ID); err != nil || got.State != "cancelled" {
+		t.Fatalf("the cancelled payout: %+v %v", got, err)
+	}
+	checkInvariants(t, h.db, h.p)
+}

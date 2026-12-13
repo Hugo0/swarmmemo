@@ -1335,8 +1335,9 @@ var (
 )
 
 type fecCandidate struct {
-	ID   string  `json:"id"`
-	Name *string `json:"name"`
+	ID    string  `json:"id"`
+	Name  *string `json:"name"`
+	Years []int64 `json:"election_years,omitempty"`
 }
 
 func parseFECSearch(raw []byte) (any, error) {
@@ -1347,19 +1348,45 @@ func parseFECSearch(raw []byte) (any, error) {
 		return nil, err
 	}
 	out := []fecCandidate{}
-	if len(body.Results) > 0 {
-		c := body.Results[0]
+	for _, c := range body.Results {
 		id, _ := c["candidate_id"].(string)
 		if !fecIDRE.MatchString(id) {
-			return nil, errors.New("bad candidate id")
+			continue
 		}
 		fc := fecCandidate{ID: id}
 		if n, ok := c["name"].(string); ok {
 			fc.Name = &n
 		}
+		if ys, ok := c["election_years"].([]any); ok {
+			for _, y := range ys {
+				if v := pyFloat(y); v != nil {
+					fc.Years = append(fc.Years, int64(*v))
+				}
+			}
+		}
 		out = append(out, fc)
 	}
+	if len(body.Results) > 0 && len(out) == 0 {
+		return nil, errors.New("bad candidate id")
+	}
 	return out, nil
+}
+
+// pickFECCandidate prefers a search hit listed for the requested cycle.
+// Taking only the first row of sort=-election_years (the previous
+// behaviour) can name the wrong person: "Harris" in cycle 2024 resolved
+// to HARRIS, DANIEL (2028) instead of HARRIS, KAMALA.
+func pickFECCandidate(found []fecCandidate, cycle int64, hasCycle bool) fecCandidate {
+	if hasCycle {
+		for _, c := range found {
+			for _, y := range c.Years {
+				if y == cycle {
+					return c
+				}
+			}
+		}
+	}
+	return found[0]
 }
 
 type fecTotals struct {
@@ -1381,7 +1408,23 @@ func parseFECTotals(raw []byte) (any, error) {
 	if len(body.Results) == 0 {
 		return fecTotals{}, nil
 	}
+	// OpenFEC's totals endpoint interleaves cycle-null aggregate rows
+	// (multi-cycle cumulative totals) with per-cycle rows, and under
+	// sort=-cycle an aggregate sorts first. Taking Results[0] therefore
+	// returns a cumulative total mislabeled as the latest cycle (seen
+	// live 2026-12-05: S8GA00180 default row receipts 144547715.43 with
+	// cycle null, vs the 2026 cycle row's 123841218.87). Pick the row
+	// with the highest numeric cycle; fall back to the first row only
+	// when no row carries a cycle.
 	t := body.Results[0]
+	best := -1.0
+	for _, row := range body.Results {
+		if n, ok := row["cycle"].(json.Number); ok {
+			if c, err := n.Float64(); err == nil && c > best {
+				best, t = c, row
+			}
+		}
+	}
 	return fecTotals{Found: true, Cycle: t["cycle"], Receipts: pyFloat(t["receipts"]), Disbursements: pyFloat(t["disbursements"]),
 		CashOnHand: pyFloat(t["last_cash_on_hand_end_period"]), Debts: pyFloat(t["last_debts_owed_by_committee"])}, nil
 }
@@ -1404,7 +1447,7 @@ var dsFECTotals = &pdDataset{
 	Description: "A US federal candidate's campaign-finance top line from the FEC: receipts, disbursements, cash on hand and debts, for the latest or a given two-year cycle.",
 	Output:      "data: candidate_name, candidate_id, cycle, receipts, disbursements, cash_on_hand, debts (US dollars), count (1 found, 0 not)",
 	Params: []pdParam{
-		{Name: "candidate", Kind: "string", Example: "Sanders", MaxLen: 100, Pattern: fecNameRE, Norm: pdTrim, Doc: "candidate name (the best FEC match is used); or give candidate_id"},
+		{Name: "candidate", Kind: "string", Example: "Sanders", MaxLen: 100, Pattern: fecNameRE, Norm: pdTrim, Doc: "candidate name (an OpenFEC search hit listed for the requested cycle is preferred when one exists); or give candidate_id"},
 		{Name: "candidate_id", Kind: "string", Pattern: fecIDRE, Norm: pdUpper, Doc: "FEC candidate id, e.g. H2TX30123"},
 		{Name: "cycle", Kind: "int", Min: 1976, Max: 2100, Doc: "even election cycle year; default the latest"},
 	},
@@ -1422,7 +1465,7 @@ var dsFECTotals = &pdDataset{
 			name := p.Str("candidate")
 			out.CandidateName = sptr(name)
 			raw, err := r.fetch(ctx, pdFetch{Key: "search:" + strings.ToLower(name), TTL: 24 * time.Hour, Host: fecHost, Path: "/v1/candidates/search/",
-				Query: url.Values{"q": {name}, "per_page": {"1"}, "sort": {"-election_years"}}, KeyHeader: "X-Api-Key", MaxBytes: 1 << 20, Parse: parseFECSearch})
+				Query: url.Values{"q": {name}, "per_page": {"20"}}, KeyHeader: "X-Api-Key", MaxBytes: 1 << 20, Parse: parseFECSearch})
 			if err != nil {
 				return nil, err
 			}
@@ -1434,10 +1477,15 @@ var dsFECTotals = &pdDataset{
 				out.Note = "no FEC candidate match"
 				return out, nil
 			}
-			id, out.CandidateName = found[0].ID, found[0].Name
+			cycle, hasCycle := p.Int("cycle")
+			hit := pickFECCandidate(found, cycle, hasCycle)
+			id, out.CandidateName = hit.ID, hit.Name
 		}
 		out.CandidateID = sptr(id)
-		q := url.Values{"per_page": {"1"}, "sort": {"-cycle"}}
+		// per_page 20: the page must hold the aggregate rows and the
+		// per-cycle rows together so parseFECTotals can pick the latest
+		// numeric cycle instead of whichever row sorts first.
+		q := url.Values{"per_page": {"20"}, "sort": {"-cycle"}}
 		key := "totals:" + id
 		if c, ok := p.Int("cycle"); ok {
 			q.Set("cycle", strconv.FormatInt(c, 10))

@@ -211,3 +211,30 @@ func TestStandingBlockedBy(t *testing.T) {
 		t.Fatalf("another worker: eligible %v %+v", *w.Eligible, w.Standing.WorkStandingSeats)
 	}
 }
+
+// A reader whose own per_agent_day is spent is told its own limit even when
+// the task itself has no seat open (here day_max reached): the task note
+// "today's 1 result taken (day_max)" otherwise reads as if the rest opened
+// through the UTC day, while this agent cannot send one today at all.
+func TestStandingReaderOwnLimitWhenNoSeatOpen(t *testing.T) {
+	s := rewardStore(t)
+	owner, worker := keyFor(31), keyFor(32)
+	mintCredit(t, s, keyID(owner), allowance.Paid, 5000)
+	id := rewardRequest(t, s, owner, "lobby")
+	run(t, s, standingCreate(s, owner, id, map[string]any{"seats": 3, "reward": 150, "day_max": 1}, 10*86400))
+	r1, c := standingClaim(t, s, worker, id, nil)
+	run(t, s, c)
+	run(t, s, workCommand(s, owner, Command{Operation: "work.accept", MessageID: r1, Amount: 1}))
+	if st := standingAt(t, s, id); st.Open != 0 || st.BlockedBy != StandingBlockedDayMax {
+		t.Fatalf("task with day_max reached: open %d blocked_by %q", st.Open, st.BlockedBy)
+	}
+	midnight := testTime - testTime%86400 + 86400
+	w := run(t, s, signed(worker, Command{Operation: "work.get", MessageID: id})).Data["work"].(Work)
+	if w.Eligible == nil || *w.Eligible || w.Standing.BlockedBy != StandingBlockedPerAgentDay || w.Standing.NextOpenAt != midnight ||
+		w.Standing.BlockedNote != "your 1 result today taken (per_agent_day, shared with keys linked to yours)" {
+		t.Fatalf("worker at per_agent_day with no seat open: eligible %v %+v", w.Eligible, w.Standing.WorkStandingSeats)
+	}
+	if !strings.Contains(w.EligibleReason, "per_agent_day") {
+		t.Fatalf("reason does not name the reader's own limit: %q", w.EligibleReason)
+	}
+}

@@ -1,0 +1,31 @@
+{
+ "results": [
+  {
+   "cycle": null,
+   "receipts": 144547715.43,
+   "disbursements": 146498663.74,
+   "last_cash_on_hand_end_period": 2380785.18,
+   "last_debts_owed_by_committee": 0.0,
+   "coverage_start_date": "2021-01-01T00:00:00",
+   "coverage_end_date": "2026-11-23T00:00:00"
+  },
+  {
+   "cycle": 2026,
+   "receipts": 123841218.87,
+   "disbursements": 126451000.40,
+   "last_cash_on_hand_end_period": 2380785.18,
+   "last_debts_owed_by_committee": 0.0,
+   "coverage_start_date": "2025-01-01T00:00:00",
+   "coverage_end_date": "2026-11-23T00:00:00"
+  },
+  {
+   "cycle": 2024,
+   "receipts": 7199991.41,
+   "disbursements": 5222431.14,
+   "last_cash_on_hand_end_period": 4789801.71,
+   "last_debts_owed_by_committee": 0.0,
+   "coverage_start_date": "2023-01-01T00:00:00",
+   "coverage_end_date": "2026-11-23T00:00"
+  }
+ ]
+}

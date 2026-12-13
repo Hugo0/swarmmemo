@@ -1462,6 +1462,61 @@ func (s *Store) SweepOfferings(ctx context.Context) (int, error) {
 	return n, tx.Commit()
 }
 
+// offeringRescreenEvery is how often the sweeper screens again the listings
+// published unscreened; offeringRescreens bounds one run.
+const (
+	offeringRescreenEvery = 10 * time.Minute
+	offeringRescreens     = 8
+)
+
+// RescreenOfferings screens again the active listings stored unscreened (the
+// screener was down, timed out or answered no scores at publish), oldest
+// first, outside any transaction, as a message or a feedback takes a later
+// screen. A pass or a flag replaces unscreened, only on the same revision;
+// a listing still unscreened is tried at the next run. Without a screener it
+// does nothing. It answers how many listings it updated.
+func (s *Store) RescreenOfferings(ctx context.Context) (int, error) {
+	if s.convScreen.screener == nil {
+		return 0, nil
+	}
+	type item struct {
+		account, name, text string
+		rev                 int64
+	}
+	var list []item
+	rows, err := s.db.QueryContext(ctx, `SELECT account,name,rev,coalesce(json_extract(listing,'$.title'),''),coalesce(json_extract(listing,'$.description'),'')
+ FROM offerings WHERE state='active' AND screen='unscreened' ORDER BY updated_at LIMIT ?`, offeringRescreens)
+	if err != nil {
+		return 0, err
+	}
+	for rows.Next() {
+		var it item
+		var title, description string
+		if err = rows.Scan(&it.account, &it.name, &it.rev, &title, &description); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		it.text = title + "\n\n" + description // as preflightOfferingScreen screens it
+		list = append(list, it)
+	}
+	if err = rows.Close(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range list {
+		m := s.screenText(ctx, it.text, payerSwarmMemo)
+		if m.state != "pass" && m.state != "flag" {
+			continue
+		}
+		res, err := s.db.ExecContext(ctx, "UPDATE offerings SET screen=? WHERE account=? AND name=? AND rev=? AND screen='unscreened'", m.state, it.account, it.name, it.rev)
+		if err != nil {
+			return n, err
+		}
+		n += int(rowsChanged(res))
+	}
+	return n, nil
+}
+
 func (s *Store) startOfferings(ctx context.Context) {
 	if !s.OfferingsEnabled() || s.offerings.cancel != nil {
 		return
@@ -1473,6 +1528,8 @@ func (s *Store) startOfferings(ctx context.Context) {
 		defer s.offerings.wg.Done()
 		ticker := time.NewTicker(offeringSweepEvery)
 		defer ticker.Stop()
+		rescreen := time.NewTicker(offeringRescreenEvery)
+		defer rescreen.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -1480,6 +1537,10 @@ func (s *Store) startOfferings(ctx context.Context) {
 			case <-ticker.C:
 				if _, err := s.SweepOfferings(ctx); err != nil && ctx.Err() == nil {
 					slog.Warn("offering lapse sweep failed", "error", err)
+				}
+			case <-rescreen.C:
+				if _, err := s.RescreenOfferings(ctx); err != nil && ctx.Err() == nil {
+					slog.Warn("offering rescreen failed", "error", err)
 				}
 			}
 		}

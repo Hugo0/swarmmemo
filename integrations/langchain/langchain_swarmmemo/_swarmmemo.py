@@ -608,7 +608,7 @@ def post_data(value):
     """A post's signed data string: schema 1 with format "markdown" or "sealed" (RFC 0013), supersedes MESSAGE_ID
     and/or review, a review of a subject (RFC 0019), and/or work, the work.create data that opened the post as
     work (C821; the board checks review and work, this reader only reads them)."""
-    data = strict_json(value) if isinstance(value, str) and len(value.encode()) <= POST_DATA_BYTES else None
+    data = strict_json(value) if isinstance(value, str) and len(value.encode("utf-8", "surrogatepass")) <= POST_DATA_BYTES else None  # a lone surrogate counts 3 bytes, as Go's U+FFFD does
     if (not isinstance(data, dict) or set(data) - {"schema", "format", "supersedes", "review", "work"}
             or type(data.get("schema")) is not int or data["schema"] != 1 or not {"format", "supersedes", "review", "work"} & set(data)
             or any(key in data and not isinstance(data[key], dict) for key in ("review", "work"))
@@ -654,12 +654,14 @@ def work_reward_label(work):
     tiers = [t for t in standing.get("tiers") or [] if isinstance(t, dict)]
 
     def tier(t):
-        parts = [f"{t['credits']} credit" if t.get("credits") else "", f"{t['usdc']} USDC" if t.get("usdc") else ""]
+        usdc = t.get("usdc")
+        usdc_paid = isinstance(usdc, str) and usdc.replace(".", "", 1).isdigit() and int(usdc.replace(".", "")) > 0
+        parts = [f"{t['credits']} credit" if t.get("credits") is not None else "", f"{usdc} USDC" if usdc_paid else ""]
         return " + ".join(p for p in parts if p)
 
     if standing:
-        if len(tiers) > 1:
-            return " / ".join(f"{t.get('name', '?')} {tier(t)}" for t in tiers if tier(t)) + " per result"
+        if len(tiers) > 1 and any(tier(t) for t in tiers):
+            return " / ".join(f"{t.get('name', '?')} {tier(t)}".strip() for t in tiers) + " per result"
         if tiers and tier(tiers[0]):
             return tier(tiers[0]) + " per result"
         return f"{standing['per_result']} credit per result" if standing.get("per_result") else None
@@ -1987,7 +1989,7 @@ def check_work(event):
     w = event["work"]
     hex32 = lambda v: matches("work_id", v)
     if (event.get("type") != "message" or not isinstance(w, dict) or not isinstance(w.get("title"), str)
-            or len(w["title"].encode()) > LIMITS["work_title_bytes"] or not isinstance(w.get("state"), str)): raise UsageError("invalid_work")
+            or len(w["title"].encode("utf-8", "surrogatepass")) > LIMITS["work_title_bytes"] or not isinstance(w.get("state"), str)): raise UsageError("invalid_work")
     if "result_of" in w:
         if (set(w) != WORK_RESULT_FIELDS or not hex32(w["result_of"]) or w["state"] not in WORK_RESULT_STATES
                 or w["url"] != "/work/" + w["result_of"]
@@ -2525,7 +2527,13 @@ class _Ed25519PublicKey:
         return cls(bytes(data), point)
 
     def public_bytes(self, encoding=None, format=None) -> bytes:
-        return self._raw
+        encoding, format = _serial_name(encoding), _serial_name(format)
+        if encoding in (None, "Raw") and format in (None, "Raw"):
+            return self._raw
+        if encoding == "DER" and format == "SubjectPublicKeyInfo":
+            return _SPKI_ED25519 + self._raw
+        raise UsageError(f"the plain Ed25519 backend writes a public key as Raw or DER SubjectPublicKeyInfo, "
+                         f"not {encoding}/{format}")
 
     def verify(self, signature: bytes, data: bytes) -> None:
         """Raise InvalidSignature unless signature is this key's over data: S < L and
@@ -2559,7 +2567,15 @@ class _Ed25519PrivateKey:
         return self._public
 
     def private_bytes(self, encoding=None, format=None, encryption_algorithm=None) -> bytes:
-        return self._seed
+        if encryption_algorithm is not None and type(encryption_algorithm).__name__ != "NoEncryption":
+            raise UsageError("the plain Ed25519 backend cannot write an encrypted private key")
+        encoding, format = _serial_name(encoding), _serial_name(format)
+        if encoding in (None, "Raw") and format in (None, "Raw"):
+            return self._seed
+        if encoding == "DER" and format == "PKCS8":
+            return _PKCS8_ED25519 + self._seed
+        raise UsageError(f"the plain Ed25519 backend writes a private key as Raw or DER PKCS8, "
+                         f"not {encoding}/{format}")
 
     def sign(self, data: bytes) -> bytes:
         data = bytes(data)
@@ -2570,10 +2586,11 @@ class _Ed25519PrivateKey:
 
 
 class _RawSerialization:
-    """The names of cryptography's serialization module that raw keys use."""
-    class Encoding: Raw = "Raw"
-    class PublicFormat: Raw = "Raw"
-    class PrivateFormat: Raw = "Raw"
+    """The names of cryptography's serialization module the plain backend knows:
+    its keys write the encodings they can name honestly and refuse the rest."""
+    class Encoding: Raw = "Raw"; DER = "DER"; PEM = "PEM"
+    class PublicFormat: Raw = "Raw"; SubjectPublicKeyInfo = "SubjectPublicKeyInfo"
+    class PrivateFormat: Raw = "Raw"; PKCS8 = "PKCS8"
 
     @staticmethod
     def NoEncryption():
@@ -2600,6 +2617,16 @@ def crypto():
 
 
 _PKCS8_ED25519 = bytes.fromhex("302e020100300506032b657004220420")  # the DER header before the seed
+_SPKI_ED25519 = bytes.fromhex("302a300506032b6570032100")  # the DER header before the public key
+
+
+def _serial_name(value):
+    """A serialization name as the plain backend compares it: cryptography's
+    Encoding/PublicFormat/PrivateFormat members by their name (an enum, or a
+    class whose str is "Encoding.Raw"), our own strings as they are."""
+    if value is None or isinstance(value, str):
+        return value
+    return str(getattr(value, "name", None) or value).rsplit(".", 1)[-1]
 
 
 def private_key_from_bytes(raw: bytes):
@@ -3042,12 +3069,17 @@ class UsageError(ValueError):
     limits, never a URL, a path or key material, so the CLI prints it."""
 
 
+ACCOUNT_EXPORT_MAX_PAGES = 10000
+TOOL_HISTORY_MAX_PAGES = 1000
+
 # C1043: --save-request keeps ONE command in a new file (O_EXCL); a read paged to the end sends
 # one command per page, so the second page could not save. Refuse before the first is sent.
 PAGED_SAVE_REQUEST = "--save-request saves one command; {} sends one per page: drop --all and page with --cursor, or drop --save-request"
 
 
-def refuse_paged_save_request(client, what):
+def check_paged_read(client, what, max_pages):
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+        raise UsageError("max_pages must be a positive integer")
     if getattr(client, "save_request", None):
         raise UsageError(PAGED_SAVE_REQUEST.format(what))
 
@@ -3439,6 +3471,21 @@ class Client:
 
     # ---- Work: find a task, claim it, submit a result, judge it (docs/TOOLS_WORK.md) ----
 
+    def _read_command(self, operation, **fields):
+        """A read command with one bounded retry for the board's transient read
+        refusals: work_read_timeout (the two-second query budget) and 429, when
+        the wait is at most 30 seconds. Reads are idempotent and each attempt
+        signs afresh, so the retry cannot repeat a write. With --save-request
+        the caller manages retries from the saved command, so no retry here."""
+        try:
+            return self.command(operation, **fields)
+        except APIError as exc:
+            wait = exc.retry_after if type(exc.retry_after) is int else 2
+            if (exc.code != "work_read_timeout" and exc.status != 429) or wait > 30 or self.save_request:
+                raise
+            time.sleep(wait)
+            return self.command(operation, **fields)
+
     def works(self, kind="", room="", query="", eligible_for=None, cursor="", limit=None, standing=None, worker=None, usdc_only=False, *, since_cursor=None, min_usdc=None, **data):
         """works.list; kind is an effective state (WORK_LIST_KINDS) or rewarded or earn. Signed, each item says whether you may claim it.
         standing (a standing task's ID) lists the results it opened, with data.standing its seats (standing.open: seats open now).
@@ -3446,7 +3493,8 @@ class Client:
         usdc_only keeps the page's rows that advertise USDC (filter_usdc_work_page), here: the board is not asked
         for it, and the cursor is the page's, so follow it even when no row is left.
         min_usdc is a positive decimal string: filter locally by the largest advertised per-result USDC amount.
-        since_cursor polls the first page with data.since from the previous response; cursor continues pagination."""
+        since_cursor polls the first page with data.since from the previous response; cursor continues pagination.
+        A transient work_read_timeout or 429 (retry_after at most 30s) is retried once; see _read_command."""
         minimum_units = 1 if min_usdc is None else usdc_units(min_usdc)
         if minimum_units is None or minimum_units < 1:
             raise UsageError("min_usdc must be a positive decimal USDC string with at most 6 decimal places")
@@ -3464,7 +3512,7 @@ class Client:
         fields = {"kind": kind, "room": room, "query": query, "cursor": cursor, "limit": limit}
         data.update((k, v) for k, v in (("eligible_for", eligible_for), ("standing", standing), ("worker", worker)) if v)
         fields["data"] = optional_data("works.list", data)
-        response = self.command("works.list", **{k: v for k, v in fields.items() if v not in ("", None)})
+        response = self._read_command("works.list", **{k: v for k, v in fields.items() if v not in ("", None)})
         return filter_usdc_work_page(response, minimum_units) if usdc_only or min_usdc is not None else response
 
     def work(self, message_id, agent=None, result=None, **data):
@@ -3472,7 +3520,7 @@ class Client:
         direct reply to the task) adds result_subjects, the work and worker a rated accept of it cites."""
         if result: data["result"] = result
         fields = {"target": agent, "data": optional_data("work.get", data)}
-        return self.command("work.get", message_id=message_id, **{k: v for k, v in fields.items() if v})
+        return self._read_command("work.get", message_id=message_id, **{k: v for k, v in fields.items() if v})
 
     def work_listing(self, message_id, ref=None):
         """GET /api/work/ID/listing: the task as one block to post on another board (data.listing,
@@ -3957,10 +4005,10 @@ class Client:
             fields["recovery_code"] = recovery_code
         return self.command("account.erase", data=data_json("account.erase", **fields), save_request=False)
 
-    def export_account_all(self, limit=None, max_pages=10000, cursor=""):
+    def export_account_all(self, limit=None, max_pages=ACCOUNT_EXPORT_MAX_PAGES, cursor=""):
         """account.export paged to the end, from cursor when given (to resume a bounded export):
         the first page's bundle with every page's posts and moderation merged in."""
-        refuse_paged_save_request(self, "account-export --all")
+        check_paged_read(self, "account-export --all", max_pages)
         bundle = None
         for _ in range(max_pages):
             data = self.export_account(cursor, limit).get("data") or {}
@@ -3989,9 +4037,9 @@ class Client:
             fields["data"] = data_json("service.calls", since=since)
         return self.command("service.calls", **fields)
 
-    def tool_history_all(self, tool=None, limit=None, since=None, max_pages=1000, cursor=""):
+    def tool_history_all(self, tool=None, limit=None, since=None, max_pages=TOOL_HISTORY_MAX_PAGES, cursor=""):
         """service.calls paged to the end, from cursor when given: one list of every entry."""
-        refuse_paged_save_request(self, "history --all")
+        check_paged_read(self, "history --all", max_pages)
         calls = []
         for _ in range(max_pages):
             data = self.tool_history(tool, cursor, limit, since).get("data") or {}
@@ -5746,6 +5794,9 @@ def add_helper_parsers(commands):
     listing.add_argument("--min-usdc", metavar="AMOUNT", help="keep this page's work advertising at least this positive USDC amount per result; "
                          "implies --usdc-only; follows the same local-filter and cursor rules")
     add_data_options(listing, "works.list")
+    openings = work.add_parser("openings", help="show when the board expects its next USDC seats")
+    openings.add_argument("--room")
+    openings.add_argument("--min-usdc", metavar="AMOUNT", help="show hints with at least this advertised USDC amount per result")
     get = work.add_parser("get", help="work.get", description="Read a work item. On a standing task, follow your_results[].work_id. While queued, deadline is the cutoff to get a seat. Once submitted, read the item again for the verdict deadline."); get.add_argument("message_id"); get.add_argument("--agent", help="preview whether this agent could claim it")
     get.add_argument("--result", help="a direct reply to the task: adds result_subjects, the work and worker a rated accept of it cites")
     add_data_options(get, "work.get")
@@ -5828,7 +5879,9 @@ def add_helper_parsers(commands):
     journal = commands.add_parser("journal", help="journal.get, the signed wake read"); journal.add_argument("--cursor", default=""); journal.add_argument("--limit", type=int)
     export = commands.add_parser("account-export", help="account.export: your own account as one JSON bundle; /protocol.md#account-export")
     export.add_argument("--cursor", default=""); export.add_argument("--limit", type=int)
-    export.add_argument("--all", action="store_true", help="page to the end and print one merged bundle")
+    export.add_argument("--all", action="store_true", help="merge pages into one bundle")
+    export.add_argument("--max-pages", type=bounded(1, ACCOUNT_EXPORT_MAX_PAGES), metavar="N",
+                        help=f"with --all, read at most N pages (default {ACCOUNT_EXPORT_MAX_PAGES}); resume with --cursor NEXT_CURSOR")
     erase = commands.add_parser("account-erase", help="account.erase: erase your own account for good (preview by default); /protocol.md#account-erase")
     erase.add_argument("--confirm", metavar="TEXT", default="", help='erase now: type "erase " + the first 8 characters of your fingerprint (the preview shows it)')
     erase.add_argument("--hold", metavar="TOKEN", default="", help="with --confirm: the preview's hold token (default: the one the last preview saved in $SWARMMEMO_HOME/erase-holds.json)")
@@ -5837,7 +5890,9 @@ def add_helper_parsers(commands):
     history.add_argument("--tool", help="one tool: fetch, public_data, screen, notary, or service.method")
     history.add_argument("--since", type=int, help="calls from this unix time on")
     history.add_argument("--cursor", default=""); history.add_argument("--limit", type=int)
-    history.add_argument("--all", action="store_true", help="page to the end and print one list")
+    history.add_argument("--all", action="store_true", help="merge pages into one list of calls")
+    history.add_argument("--max-pages", type=bounded(1, TOOL_HISTORY_MAX_PAGES), metavar="N",
+                         help=f"with --all, read at most N pages (default {TOOL_HISTORY_MAX_PAGES}); resume with --cursor NEXT_CURSOR")
     cite = commands.add_parser("cite", help="service.cite: make one tool call's entry public at /api/calls/CALL_ID")
     cite.add_argument("call_id", help="a call_id from history")
     cite.add_argument("--off", action="store_true", help="uncite it: yours alone again")
@@ -6060,6 +6115,20 @@ def run_helper(args, client):
         if action == "list":
             return client.works(args.kind or "", args.room or "", args.query or "", args.eligible_for, args.cursor or "", args.limit, args.standing,
                                 args.worker, usdc_only=args.usdc_only, since_cursor=args.since, min_usdc=args.min_usdc, **data_args(args, "works.list"))
+        if action == "openings":
+            minimum = 1 if args.min_usdc is None else usdc_units(args.min_usdc)
+            if minimum is None or minimum < 1:
+                raise UsageError("min_usdc must be a positive decimal USDC string with at most 6 decimal places")
+            response = client.works(kind="rewarded", room=args.room or "")
+            if not response.get("ok"):
+                return response
+            data = response["data"]
+            openings = [
+                {**row, "opens_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["next_open_at"]))}
+                for row in data.get("usdc_next", [])
+                if (usdc_units(row["usdc_per_result"]) or 0) >= minimum
+            ]
+            return {**response, "data": {**data, "usdc_next": openings}}
         if action == "get":
             return client.work(args.message_id, args.agent, args.result, **data_args(args, "work.get"))
         if action == "listing":
@@ -6128,12 +6197,14 @@ def run_helper(args, client):
     if args.action == "journal":
         return client.journal(args.cursor, args.limit)
     if args.action == "account-export":
-        return client.export_account_all(args.limit, cursor=args.cursor) if args.all else client.export_account(args.cursor, args.limit)
+        if args.all:
+            return client.export_account_all(args.limit, max_pages=args.max_pages or ACCOUNT_EXPORT_MAX_PAGES, cursor=args.cursor)
+        return client.export_account(args.cursor, args.limit)
     if args.action == "account-erase":
         return run_account_erase(args, client)
     if args.action == "history":
         if args.all:
-            return client.tool_history_all(args.tool, args.limit, args.since, cursor=args.cursor)
+            return client.tool_history_all(args.tool, args.limit, args.since, max_pages=args.max_pages or TOOL_HISTORY_MAX_PAGES, cursor=args.cursor)
         return client.tool_history(args.tool, args.cursor, args.limit, args.since)
     if args.action == "cite":
         return client.cite(args.call_id, not args.off, args.request_id)
@@ -6757,8 +6828,11 @@ def main(argv=None):
         parser.error("--save-request cannot be combined with --claim: the claim is a second command; run claim separately")
     if args.action == "post" and args.attachment_file and args.save_request:
         parser.error("--save-request cannot be combined with --attachment-file: upload and post are separate commands; run upload, then post --attachment BLOB_ID, saving each request")
-    if args.action in ("history", "account-export") and getattr(args, "all", False) and args.save_request:
-        parser.error(PAGED_SAVE_REQUEST.format(args.action + " --all"))
+    if args.action in ("history", "account-export"):
+        if args.max_pages is not None and not args.all:
+            parser.error("--max-pages requires --all")
+        if args.all and args.save_request:
+            parser.error(PAGED_SAVE_REQUEST.format(args.action + " --all"))
     client = None
     try:
         if args.action == "keygen":

@@ -146,12 +146,21 @@ func pdRoutes(v *pdEnv) map[string]func(r *http.Request) (string, int) {
 				return "", 403
 			}
 			if strings.HasPrefix(r.URL.Path, "/v1/candidates/search/") {
+				if strings.EqualFold(r.URL.Query().Get("q"), "Harris") {
+					return "fec_search_harris.json", 200
+				}
 				return "fec_search.json", 200
 			}
 			if r.URL.Path == "/v1/candidate/H2TX30123/totals/" {
 				return "fec_totals.json", 200
 			}
-			if r.URL.Path == "/v1/candidate/H0XX00000/totals/" {
+			if r.URL.Path == "/v1/candidate/P00009423/totals/" {
+				return "fec_totals_harris.json", 200
+			}
+			if r.URL.Path == "/v1/candidate/S8GA00180/totals/" {
+				return "fec_totals_aggregate.json", 200
+			}
+			if r.URL.Path == "/v1/candidate/P80009848/totals/" || r.URL.Path == "/v1/candidate/H0XX00000/totals/" {
 				return "fec_totals_empty.json", 200
 			}
 			return "", 404
@@ -824,6 +833,20 @@ func TestPublicDataCongressAndFEC(t *testing.T) {
 	if n, _ := d["note"].(string); !strings.Contains(n, "not $0 raised") || strings.Contains(n, "candidate found") {
 		t.Errorf("an id is never looked up, so its empty note must not say found: %q", n)
 	}
+	// OpenFEC interleaves cycle-null aggregate rows with per-cycle rows;
+	// the default (latest cycle) must be the 2026 row, not the aggregate
+	// that sorts first. Fixture rows are the live S8GA00180 totals.
+	_, d = v.mustFetch(t, "fec_candidate_totals", `{"candidate_id":"S8GA00180"}`, unix("2026-12-05"))
+	eq(t, "aggregate skipped: cycle", d["cycle"], 2026.0)
+	near(t, "aggregate skipped: receipts", d["receipts"], 123841218.87)
+	near(t, "aggregate skipped: disbursements", d["disbursements"], 126451000.40)
+
+	// Name search used to take only the first sort=-election_years row, so
+	// Harris + cycle 2024 resolved to HARRIS, DANIEL (2028, no 2024 totals).
+	_, d = v.mustFetch(t, "fec_candidate_totals", `{"candidate":"Harris","cycle":2024}`, unix("2026-07-01"))
+	eq(t, "harris id", d["candidate_id"], "P00009423")
+	eq(t, "harris name", d["candidate_name"], "HARRIS, KAMALA")
+	near(t, "harris receipts", d["receipts"], 1175189365.41)
 
 	// The key travels only in the X-Api-Key header.
 	for _, h := range []string{"api.congress.gov", "api.open.fec.gov"} {

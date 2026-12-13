@@ -283,3 +283,24 @@ func TestEscrowSplitUnlimitedPoolCarriesJoinedShare(t *testing.T) {
 	}
 	checkInvariants(t, h.db, h.p)
 }
+
+// Splitting an escrow into its own request key must be refused rather than
+// returning the parent pool unchanged (which would let a caller pay or release
+// the entire pool as if it were a carved child split).
+func TestEscrowSplitRejectsSelfKey(t *testing.T) {
+	h := newHarness(t, escrowParams())
+	s := allowance.Subject{ID: "owner", Signed: true}
+	h.mintCredit("owner", allowance.Paid, 1000)
+	until := h.now + 30*86400
+	p, err := h.escrow(s, 300, "pool", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.escrowSplit(p.ID, 100, "pool", until); code(err) != "hold_not_held" {
+		t.Fatalf("splitting into own key: got %v, want hold_not_held", err)
+	}
+	if n := h.count("SELECT max_units FROM ledger_holds WHERE id=?", p.ID); n != 300 {
+		t.Fatalf("pool max_units changed on refused self-split: %d", n)
+	}
+	checkInvariants(t, h.db, h.p)
+}

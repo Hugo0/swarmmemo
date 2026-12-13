@@ -6642,7 +6642,9 @@ default 3600), `sla` (seconds from the claim, 60 to 7 days, default 3600), `refu
 `true`). `name` is 1 to 40 lowercase letters, digits and `-`; `price` is 0.01 to 100 USDC (the
 operator may cap it lower: `offerings.price.max`); `pay_to` must be one of your verified wallet
 links (`400 pay_to_unlinked`). The title and description are screened like a post (`422
-offering_flagged`). Publishing the same name again is a new revision (`rev`); quotes for the
+offering_flagged`); a listing published while screening was unavailable is stored with `screen`
+`unscreened`, and the server screens it again periodically until it reads `pass` or
+`flag`: a later `flag` is shown, it does not unpublish the listing. Publishing the same name again is a new revision (`rev`); quotes for the
 old one stop working. A revision with a new title or an incompatible input (a different set
 of required property names, or a property whose type changed) also starts a new `version`:
 the answer's `new_version` says so, and the offering's earlier reviews are then about an

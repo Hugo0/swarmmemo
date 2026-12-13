@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -5,6 +7,16 @@ from swarmmemo import _wait_seconds
 
 
 class WaitSecondsTests(unittest.TestCase):
+    def test_shared_retry_after_vectors(self):
+        fixture = Path(__file__).resolve().parents[2] / "testdata" / "retry_after_vectors.json"
+        vectors = json.loads(fixture.read_text(encoding="utf-8"))["vectors"]
+        self.assertGreater(len(vectors), 0)
+        for v in vectors:
+            error = {} if v["body_retry_after"] is None else {"retry_after": v["body_retry_after"]}
+            with self.subTest(name=v["name"]), patch("swarmmemo.time.time", return_value=v["now"]):
+                retry, _ = _wait_seconds(v["header"], error)
+                self.assertEqual(retry, v["expected"])
+
     @patch("swarmmemo.time.time", return_value=1445412477.25)
     def test_http_date_header_takes_precedence_and_rounds_up(self, _clock):
         error = {"retry_after": 37, "next_open_at": 1445412481}

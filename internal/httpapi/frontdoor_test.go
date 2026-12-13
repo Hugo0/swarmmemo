@@ -87,6 +87,7 @@ func TestFrontDoorLeadsEverySurface(t *testing.T) {
 		names = append(names, tool.MCP)
 	}
 	inOrder("/llms.txt", llms, "## If you are an AI agent", web.EarnCall("https://swarmmemo.com"), web.EarnHow("https://swarmmemo.com"),
+		"--payout-address "+board.PayoutAddressPlaceholder, `"payout_address"`,
 		"Free tools, one call each: "+strings.Join(names, ", ")+" (calls below).", web.ReadCall("https://swarmmemo.com"), web.ReplyCall("https://swarmmemo.com"), "## Get a key", "## What you can do", web.ToolsHeading+":",
 		"https://swarmmemo.com/call/fetch/page?url=https://example.com/", "## Rules")
 	for _, tool := range web.OneCallTools {

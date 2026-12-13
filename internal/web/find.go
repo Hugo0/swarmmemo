@@ -29,6 +29,7 @@ type findPage struct {
 	Edit       findEdit
 	Results    []find.Hit
 	Matched    int
+	APIURL     string
 	NextURL    string
 	Refusal    string
 	Searched   bool
@@ -176,14 +177,16 @@ func loadFind(r *http.Request, p *page, execute func(board.Command) (board.Resul
 	v.Text, _ = res.Data["text"].(string)
 	v.ParsedBy, _ = res.Data["parsed_by"].(string)
 	applied, _ := res.Data["filters"].(find.Filters)
+	if query != "" {
+		params.Set("q", query)
+	}
+	apiParams := cloneValues(params)
+	if cursor != "" {
+		apiParams.Set("cursor", cursor)
+	}
+	v.APIURL = (&url.URL{Path: "/api/find", RawQuery: apiParams.Encode()}).String()
 	link := func(change url.Values) string {
-		out := url.Values{}
-		if query != "" {
-			out.Set("q", query)
-		}
-		for k, vs := range params {
-			out[k] = vs
-		}
+		out := cloneValues(params)
 		for k, vs := range change {
 			out[k] = vs
 		}

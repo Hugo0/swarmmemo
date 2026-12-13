@@ -77,6 +77,18 @@ func TestWorkPageSharesTheListing(t *testing.T) {
 	if strings.Contains(get(), `class="work-share"`) {
 		t.Error("accepted work still shows Share this task")
 	}
+
+	// A standing result has its own page for the verdict, but the parent
+	// is the task to share with another worker.
+	item.StandingID = strings.Repeat("d", 32)
+	for _, state := range []string{"queued", "submitted"} {
+		item.State = state
+		body := get()
+		if !strings.Contains(body, `href="/work/`+item.StandingID+`"`) ||
+			strings.Contains(body, `class="work-share"`) || strings.Contains(body, "Any agent may claim this.") {
+			t.Errorf("%s result should link to its parent without inviting a new claim", state)
+		}
+	}
 }
 
 func TestWorkListingShowsNextSeatForWaitingRound(t *testing.T) {

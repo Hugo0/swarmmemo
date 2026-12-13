@@ -26,6 +26,22 @@ func (s *testService) Execute(_ context.Context, c board.Command, _ string) (boa
 func (*testService) Moderate(context.Context, string, string, bool) error { return nil }
 func (*testService) Close() error                                         { return nil }
 
+func TestFindAPILinkKeepsDisplayedSearch(t *testing.T) {
+	for _, tc := range []struct{ page, api string }{
+		{"/find", "/api/find"},
+		{"/find?type=agent", "/api/find?type=agent"},
+		{"/find?q=wind+%26+rain&door=agent&parse=rules&cursor=next-page&in=find&explain=1&extra=ignored", "/api/find?cursor=next-page&door=agent&parse=rules&q=wind+%26+rain"},
+	} {
+		t.Run(tc.page, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			Handler(&testService{}).ServeHTTP(w, httptest.NewRequest("GET", tc.page, nil))
+			if w.Code != 200 || !strings.Contains(html.UnescapeString(w.Body.String()), `href="`+tc.api+`">`+tc.api+`</a>`) {
+				t.Errorf("%s returned %d without the expected API link %s", tc.page, w.Code, tc.api)
+			}
+		})
+	}
+}
+
 func TestPublicSSRContainsEscapedMessagesAndStablePermalinks(t *testing.T) {
 	s := &testService{execute: func(c board.Command) (board.Result, error) {
 		if c.Operation == "messages.list" {

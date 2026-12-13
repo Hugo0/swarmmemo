@@ -194,6 +194,36 @@ class MalformedInputTests(unittest.TestCase):
                         memo.private_key_from_bytes(raw)
 
 
+class PlainSerializationTests(unittest.TestCase):
+    def test_plain_private_bytes_writes_the_pkcs8_it_names(self):
+        seed = bytes(range(32))
+        key = PLAIN_PRIVATE.from_private_bytes(seed)
+        ser = PLAIN_SERIALIZATION
+        self.assertEqual(key.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption()), seed)
+        der = key.private_bytes(ser.Encoding.DER, ser.PrivateFormat.PKCS8, ser.NoEncryption())
+        self.assertEqual(der, memo._PKCS8_ED25519 + seed)  # the backup private_key_from_bytes loads
+        with patch.object(memo, "_ED25519", memo.PLAIN_ED25519):
+            self.assertEqual(memo.public_bytes(memo.private_key_from_bytes(der)), memo.public_bytes(key))
+        # What it cannot write it refuses, never raw bytes under a DER name.
+        for encoding, format in ((ser.Encoding.PEM, ser.PrivateFormat.PKCS8),
+                                 (ser.Encoding.DER, ser.PrivateFormat.Raw),
+                                 (ser.Encoding.Raw, ser.PrivateFormat.PKCS8)):
+            with self.subTest(encoding=encoding, format=format), self.assertRaises(ValueError):
+                key.private_bytes(encoding, format, ser.NoEncryption())
+        with self.assertRaises(ValueError):  # an encryption it cannot do is refused, not silently skipped
+            key.private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, object())
+
+    def test_plain_public_bytes_writes_the_spki_it_names(self):
+        public = PLAIN_PRIVATE.from_private_bytes(bytes(range(32))).public_key()
+        ser = PLAIN_SERIALIZATION
+        raw = public.public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+        self.assertEqual(len(raw), 32)
+        self.assertEqual(public.public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo),
+                         memo._SPKI_ED25519 + raw)
+        with self.assertRaises(ValueError):
+            public.public_bytes(ser.Encoding.PEM, ser.PublicFormat.SubjectPublicKeyInfo)
+
+
 class BackendTests(unittest.TestCase):
     def test_plain_python_without_cryptography(self):
         self.assertIs(without_cryptography(), memo.PLAIN_ED25519)

@@ -1,0 +1,112 @@
+{
+  "cases": [
+    {
+      "name": "credits_only",
+      "work": {
+        "reward": {"amount": 3000, "unit": "credit", "state": "held"}
+      },
+      "python_label": "3000 credit",
+      "web_listing": "3,000 credits"
+    },
+    {
+      "name": "usdc_only",
+      "work": {
+        "reward_usdc": {"amount": "0.05", "state": "paid"}
+      },
+      "python_label": "0.05 USDC",
+      "web_listing": "0.05 USDC"
+    },
+    {
+      "name": "mixed",
+      "work": {
+        "reward": {"amount": 3000, "unit": "credit", "state": "held"},
+        "reward_usdc": {"amount": "0.2", "state": "promised"}
+      },
+      "python_label": "3000 credit + 0.2 USDC",
+      "web_listing": "3,000 credits + 0.2 USDC"
+    },
+    {
+      "name": "up_to_usdc",
+      "work": {
+        "reward_usdc": {"amount": "0.4", "up_to": true, "state": "promised"}
+      },
+      "python_label": "up to 0.4 USDC",
+      "web_listing": "up to 0.4 USDC"
+    },
+    {
+      "name": "up_to_mixed",
+      "work": {
+        "reward": {"amount": 800, "unit": "credit", "state": "held", "up_to": true},
+        "reward_usdc": {"amount": "0.4", "up_to": true, "state": "promised"}
+      },
+      "python_label": "800 credit + up to 0.4 USDC",
+      "web_listing": "up to 800 credits + up to 0.4 USDC"
+    },
+    {
+      "name": "void_usdc_with_credits",
+      "work": {
+        "reward": {"amount": 3000, "unit": "credit", "state": "held"},
+        "reward_usdc": {"amount": "0.2", "state": "void"}
+      },
+      "python_label": "3000 credit",
+      "web_listing": "3,000 credits + 0.2 USDC"
+    },
+    {
+      "name": "void_usdc_only",
+      "work": {
+        "reward_usdc": {"amount": "0.2", "state": "void"}
+      },
+      "python_label": null,
+      "web_listing": "0.2 USDC"
+    },
+    {
+      "name": "standing_credits_only",
+      "work": {
+        "reward": {"amount": 450, "unit": "credit", "state": "held"},
+        "standing": {
+          "seats": 3,
+          "tiers": [
+            {"name": "reward", "credits": 150}
+          ]
+        }
+      },
+      "python_label": "150 credit per result",
+      "web_listing": "150 credits per result; 3 seats",
+      "standing_reward": "150 credits per result; 3 seats (450 held)",
+      "unpaid_tiers": {"reward": false}
+    },
+    {
+      "name": "standing_usdc_only",
+      "work": {
+        "standing": {
+          "seats": 2,
+          "tiers": [
+            {"name": "reward", "credits": 0, "usdc": "0.25"}
+          ]
+        }
+      },
+      "python_label": "0 credit + 0.25 USDC per result",
+      "web_listing": "0.25 USDC per result; 2 seats",
+      "standing_reward": "0.25 USDC per result; 2 seats",
+      "unpaid_tiers": {"reward": false}
+    },
+    {
+      "name": "standing_mixed_and_unpaid_tiers",
+      "work": {
+        "reward": {"amount": 1200, "unit": "credit", "state": "held"},
+        "standing": {
+          "seats": 5,
+          "tiers": [
+            {"name": "docs", "credits": 0, "usdc": "0.05"},
+            {"name": "fix", "credits": 150, "usdc": "0.1"},
+            {"name": "valid-negative", "credits": 0}
+          ]
+        }
+      },
+      "python_label": "docs 0 credit + 0.05 USDC / fix 150 credit + 0.1 USDC / valid-negative 0 credit per result",
+      "web_listing": "docs 0.05 USDC, fix 150 credits + 0.1 USDC, valid-negative (accepted, unpaid) per result; 5 seats",
+      "standing_reward": "docs 0.05 USDC, fix 150 credits + 0.1 USDC, valid-negative (accepted, unpaid) per result; 5 seats (1,200 held)",
+      "unpaid_tiers": {"docs": false, "fix": false, "valid-negative": true}
+    }
+  ]
+}

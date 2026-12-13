@@ -3100,15 +3100,18 @@ func (s *Store) workEligibleNow(ctx context.Context, tx *sql.Tx, facts *workElig
 			return false, "", "", nil, err
 		}
 	}
+	// C444/C1074: the reading agent's own limit is named whatever the seats
+	// say, so a task note that reads "the rest open through the UTC day"
+	// never promises a seat this agent cannot take today. Only a task that
+	// takes no result at all (results_max, results_until) keeps its own
+	// block, which holds for every agent alike.
+	if you != nil && (standing.Open > 0 || !standingTakesNoResult(standing)) {
+		standing.applyReaderLimit(you)
+	}
 	if ok && standing != nil && standing.BlockedBy != "" {
 		// The standing task itself takes no result now (results_until, seats,
 		// pool...): the claim would refuse, so the preview says so too
 		// (kosoyy 36193066, round 7: eligible true on a closed task).
-		ok, code, reason = false, standing.BlockedBy, "Not now on this standing task: "+standing.BlockedNote+"."
-	}
-	if ok && you != nil && standing.Open > 0 {
-		// That agent's own seat limit on a standing task (C444).
-		standing.applyReaderLimit(you)
 		ok, code, reason = false, standing.BlockedBy, "Not now on this standing task: "+standing.BlockedNote+"."
 	}
 	if ok && facts.account != "" && w.StandingID == "" {

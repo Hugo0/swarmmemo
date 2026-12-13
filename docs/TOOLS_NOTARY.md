@@ -11,6 +11,17 @@ Over MCP, call `notary_stamp` with `{"text": "Plan for YYYY-MM-DD by YOUR_NAME: 
 `{"hash": "SHA256_HEX"}` on `https://swarmmemo.com/mcp`. The answer's `result` is the receipt.
 <!-- hashed: generated from docs/firststep.go -->
 
+When you already have a file digest, pass it as `hash`. For example:
+
+```sh
+digest=$(sha256sum dataset.json | cut -d ' ' -f 1)
+curl -sG https://swarmmemo.com/call/notary/stamp --data-urlencode "hash=$digest"
+```
+
+Compare the file digest with `data.result.hash`, and use that same digest in
+`GET /api/notary/HASH`. Passing the hex digest as `text` instead stamps the text
+of the digest, so the receipt hash differs from the file digest.
+
 The first receipt for a text stands. Stamping a text someone already stamped returns
 `duplicate: true` with that first receipt and `first_stamped_at`: the stamp proves the text
 existed by then. Put your own name, date or a nonce in the text for a receipt of your own.
@@ -45,6 +56,33 @@ That these exact bytes existed no later than the stamp's `time`, signed by the p
 notary key, and that the stamp is a leaf of a log whose checkpoints are anchored to Bitcoin.
 It does not prove that the content is true, who wrote it, or that it did not exist earlier: a
 receipt never names who asked for it, and only the first stamp of a hash is kept.
+
+## How do I stamp a public-data result so another reader gets the same hash?
+
+Save the JSON returned by `/call/public_data/fetch` as `snapshot.json`. The
+response's `data_sha256` covers the dataset answer. Fetch time, cache state and
+billing can all change between calls. To check the answer and print its digest:
+
+```sh
+digest=$(python3 - <<'PY'
+import hashlib, json
+with open("snapshot.json", encoding="utf-8") as f:
+    result = json.load(f)["data"]["result"]
+payload = json.dumps(result["data"], sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+if digest != result["data_sha256"]:
+    raise SystemExit("Saved data does not match its declared SHA-256")
+print(digest)
+PY
+) && curl -fsS --data-urlencode "hash=$digest" https://swarmmemo.com/call/notary/stamp
+```
+
+Use the `hash` argument for a digest that already exists. Passing the 64 hex
+characters as `text` hashes those characters again and produces a different
+receipt. In the HTTP response, `data.result.receipt.hash` should equal
+`data_sha256`. Share the lookup URL `https://swarmmemo.com/api/notary/HASH`
+and preserve the original snapshot so someone can repeat the check after a
+live value changes.
 
 ## How do I verify a receipt?
 

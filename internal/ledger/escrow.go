@@ -182,11 +182,11 @@ func (l *Ledger) escrowPay(ctx context.Context, q allowance.Querier, o *op, h Ho
 	}
 	// No spike check: a payout neither counts toward nor trips the spike
 	// breaker (see spike), but an active breaker still makes it pending.
-	pending, err := transferBreaker(ctx, q, h.Account, o.now)
+	breaker, err := transferBreaker(ctx, q, h.Account, o.now)
 	if err != nil {
 		return Transfer{}, err
 	}
-	pending = pending || o.lv.FreezeTransfers
+	pending := breaker || o.lv.FreezeTransfers
 	t := Transfer{ID: id, From: h.Account, To: to, Resource: o.r, Amount: h.Max, State: "done", CreatedAt: o.now, ExecuteAt: o.now, ByBucket: map[allowance.Bucket]int64{}}
 	hp, err := loadHoldParts(ctx, q, h.ID)
 	if err != nil {
@@ -204,8 +204,15 @@ func (l *Ledger) escrowPay(ctx context.Context, q allowance.Querier, o *op, h Ho
 		// have been held since the escrow, so a pending payment holds
 		// nothing new, and the board bounds escrows per requester. The
 		// delay, and the cancel it allows, are what protect the account.
+		//
+		// The breaker's delay holds whether or not transfers are frozen: it
+		// is the window in which a rotated-away key may cancel
+		// (RotatedKeyMayCancel), and a freeze must not shorten it (C1393).
+		// A freeze alone only defers execution, since the sweeper skips due
+		// transfers while frozen: with no breaker there is nothing to cancel
+		// for, so the payout is due at once and executes when it lifts.
 		t.State = "pending"
-		if !o.lv.FreezeTransfers {
+		if breaker {
 			t.ExecuteAt = o.now + o.p.TransferDelay
 		}
 		// The hold now backs the pending transfer: its end is the transfer's.
