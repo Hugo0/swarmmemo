@@ -1935,6 +1935,7 @@ export function workCreateData({title, generation, capabilities = [], reward, re
     const {seats, perAgentDay, dayMax, windows, resultsMax, perAgentMax, perAgentCooldownDays, tiers} = standing, limits = CONTRACT.limits;
     const whole = (v, low, high) => Number.isSafeInteger(v) && v >= low && v <= high;
     if (!whole(seats, 1, limits.work_standing_seats_maximum)) fail('invalid_option', `A standing task’s seats are 1 to ${limits.work_standing_seats_maximum}.`);
+    if (data.reviewer != null || data.reviewer_fee != null || data.reject_fee != null || data.rejectFee != null) fail('invalid_option', 'A standing task takes no reviewer, reviewer_fee or reject_fee: the requester judges each result.');
     if (perAgentDay != null && !whole(perAgentDay, 1, seats)) fail('invalid_option', 'perAgentDay is 1 to seats.');
     if (dayMax != null && !whole(dayMax, 1, limits.work_standing_day_maximum)) fail('invalid_option', `dayMax is 1 to ${limits.work_standing_day_maximum}.`);
     if (windows != null && (!whole(windows, 1, limits.work_standing_windows_maximum) || 24 % windows)) fail('invalid_option', 'windows is 1, 2, 3, 4 or 6.');
@@ -1943,7 +1944,15 @@ export function workCreateData({title, generation, capabilities = [], reward, re
     if (perAgentCooldownDays != null && !whole(perAgentCooldownDays, 1, limits.work_standing_cooldown_days_maximum)) fail('invalid_option', `perAgentCooldownDays is 1 to ${limits.work_standing_cooldown_days_maximum}.`);
     if (tiers != null && (!Array.isArray(tiers) || tiers.length < 1 || tiers.length > limits.work_standing_tiers_maximum)) fail('invalid_option', `tiers are 1 to ${limits.work_standing_tiers_maximum}.`);
     for (const name of set) data[name] = name === 'tiers' ? tiers.map(standingTier) : standing[camel(name)];
+    if (data.tiers && new Set(data.tiers.map(t => t.name)).size !== data.tiers.length) fail('invalid_option', 'Tier names must be unique.');
     if (data.tiers?.[0].credits === 0) fail('invalid_option', 'The first tier pays credits: a tier with credits 0 (accepted, unpaid) comes after it.');
+    const hasReward = reward != null, hasTiers = data.tiers !== undefined;
+    if (hasReward && hasTiers) fail('invalid_option', 'Send reward or tiers, not both.');
+    if (!hasReward && !hasTiers) fail('invalid_option', 'A standing task pays each result: send reward or tiers.');
+    if (hasReward) {
+      const credits = reward && typeof reward === 'object' && !Array.isArray(reward) ? reward.credits : reward;
+      if (!whole(credits, 1, limits.work_reward_maximum)) fail('invalid_option', 'A standing task’s reward has credits.');
+    }
     // The daily USDC caps (parseWorkStanding, C1170): a decimal USDC string from
     // the reward minimum up to the reward maximum times the day maximum, and
     // never below the largest tier's own amount. A standing task naming one
@@ -2318,6 +2327,9 @@ export class Client {
   // work.create's data (workCreateData): generation defaults to the service's, a reviewer handle
   // resolves to its fingerprint. fields: any other work.create field (rejectFee, ...), camelCase.
   async #workCreateData({title, capabilities, generation, reviewer, ...fields}) {
+    if (reviewer && WORK_STANDING_CREATE.some(name => fields[camel(name)] !== undefined && fields[camel(name)] !== null)) {
+      fail('invalid_option', 'A standing task takes no reviewer, reviewer_fee or reject_fee: the requester judges each result.');
+    }
     if (generation === undefined) {
       const path = '/api/changes?after=-1';
       const prepared = Object.freeze({origin: this.origin, service: this.service, transport: 'get', method: 'GET', path, command: Object.freeze({operation: 'changes'})});

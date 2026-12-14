@@ -1651,3 +1651,39 @@ test('usdcText refuses inputs that cannot represent nonnegative integer units', 
     assert.throws(() => usdcText(input), error => error?.code === 'invalid_option', String(input));
   }
 });
+
+test('workCreateData refuses standing duplicate tiers, reviewer/rejectFee, and reward/tiers mismatches before signing', async () => {
+  const requests = [];
+  const client = new Client({
+    origin: 'https://example.org',
+    key: generateKey(),
+    fetch: async (url, init) => {
+      requests.push({url: String(url), method: init?.method || 'GET'});
+      return new Response(JSON.stringify({ok: true}), {status: 200, headers: {'content-type': 'application/json'}});
+    },
+  });
+  const id = 'a'.repeat(32), gen = 'b'.repeat(32);
+  for (const bad of [
+    {seats: 2},
+    {seats: 2, reward: 100, tiers: ['bug:100']},
+    {seats: 2, reward: {usdc: '0.20'}},
+    {seats: 2, reward: {credits: 0, usdc: '0.20'}},
+    {seats: 2, reward: 0},
+    {seats: 2, tiers: ['bug:100', 'bug:200']},
+    {seats: 2, tiers: [{name: 'bug', credits: 100}, {name: 'bug', credits: 200, usdc: '0.10'}]},
+    {seats: 2, reward: 100, reviewer: 'a'.repeat(64)},
+    {seats: 2, reward: 100, reviewerFee: 10},
+    {seats: 2, reward: 100, rejectFee: 5},
+  ]) {
+    assert.throws(() => workCreateData({title: 't', generation: gen, ...bad}), errorCode('invalid_option'), JSON.stringify(bad));
+  }
+  await assert.rejects(
+    client.createWork(id, {title: 't', generation: gen, seats: 2, reward: 100, reviewer: 'judge-handle'}),
+    errorCode('invalid_option'),
+  );
+  assert.equal(requests.length, 0, 'standing refusal must never resolve reviewer handles or send work.create');
+  assert.deepEqual(
+    workCreateData({title: 't', generation: gen, seats: 2, tiers: ['bug:100', 'fix:200:0.10']}).tiers.map(t => t.name),
+    ['bug', 'fix'],
+  );
+});
