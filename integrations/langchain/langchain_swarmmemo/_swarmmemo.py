@@ -1935,6 +1935,8 @@ def work_create_data(title, generation, capabilities=(), **fields):
         seats = standing.get("seats")
         if type(seats) is not int or not 1 <= seats <= LIMITS["work_standing_seats_maximum"]:
             raise UsageError(f"a standing task's seats are 1 to {LIMITS['work_standing_seats_maximum']}")
+        if any(k in data for k in ("reviewer", "reviewer_fee", "reject_fee")):
+            raise UsageError("a standing task takes no reviewer, reviewer_fee or reject_fee: the requester judges each result")
         if "per_agent_day" in standing and (type(standing["per_agent_day"]) is not int or not 1 <= standing["per_agent_day"] <= seats):
             raise UsageError("per_agent_day is 1 to seats")
         if "day_max" in standing and (type(standing["day_max"]) is not int or not 1 <= standing["day_max"] <= LIMITS["work_standing_day_maximum"]):
@@ -1951,10 +1953,22 @@ def work_create_data(title, generation, capabilities=(), **fields):
                                                       or not 1 <= standing["per_agent_cooldown_days"] <= LIMITS["work_standing_cooldown_days_maximum"]):
             raise UsageError(f"per_agent_cooldown_days is 1 to {LIMITS['work_standing_cooldown_days_maximum']}")
         if "tiers" in standing:
+            if not isinstance(standing["tiers"], (list, tuple)):
+                raise UsageError(f"tiers are 1 to {LIMITS['work_standing_tiers_maximum']}")
             tiers = [standing_tier(t) for t in standing["tiers"]]
             if not 1 <= len(tiers) <= LIMITS["work_standing_tiers_maximum"]: raise UsageError(f"tiers are 1 to {LIMITS['work_standing_tiers_maximum']}")
+            if len({t["name"] for t in tiers}) != len(tiers): raise UsageError("tier names must be unique")
             if tiers[0]["credits"] == 0: raise UsageError("the first tier pays credits: a tier with credits 0 (accepted, unpaid) comes after it")
             standing["tiers"] = tiers
+        has_reward, has_tiers = "reward" in data, "tiers" in standing
+        if has_reward and has_tiers:
+            raise UsageError("send reward or tiers, not both")
+        if not has_reward and not has_tiers:
+            raise UsageError("a standing task pays each result: send reward or tiers")
+        if has_reward:
+            credits = reward.get("credits") if isinstance(reward, dict) else reward
+            if type(credits) is not int or not 1 <= credits <= LIMITS["work_reward_maximum"]:
+                raise UsageError("a standing task's reward has credits")
         # The daily USDC caps: a decimal USDC string from the reward minimum up to
         # work_usdc_maximum_micro * work_standing_day_maximum, and never below the
         # largest tier's own amount (the board's parseWorkStanding, C1170). A cap
@@ -3567,6 +3581,8 @@ class Client:
     def _work_create_data(self, generation=None, *, title, capabilities=(), reviewer=None, **fields):
         """work.create's data object (work_create_data): generation defaults to the service's, a reviewer
         handle resolves to its fingerprint."""
+        if reviewer and any(fields.get(k) is not None for k in WORK_STANDING_CREATE):
+            raise UsageError("a standing task takes no reviewer, reviewer_fee or reject_fee: the requester judges each result")
         if generation is None:
             generation = self._request("/api/changes?after=-1")["generation"]
         return work_create_data(title, generation, capabilities, reviewer=resolve_agent(self, reviewer) if reviewer else None, **fields)

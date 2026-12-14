@@ -384,6 +384,55 @@ class WorkCreateTierAmountValidationTest(unittest.TestCase):
         self.assertEqual(memo.work_create_data("t", "b" * 32, seats=2, tiers=[{"name": "bug", "credits": 100, "usdc": "1.000"}])["tiers"][0]["usdc"], "1.000")
 
 
+class StandingCreateContractValidationTest(unittest.TestCase):
+    """Standing work.create rules the board's parseWorkStandingTiers and
+    checkWorkStandingData enforce (internal/board/workstanding.go): unique tier
+    names, no reviewer/reviewer_fee/reject_fee, reward XOR tiers, and positive
+    credit reward. Catching them locally avoids wasting a signed request."""
+
+    def test_standing_refuses_duplicate_tier_names_and_non_list_tiers(self):
+        for tiers in (
+            ["bug:100", "bug:200"],
+            [{"name": "bug", "credits": 100}, {"name": "bug", "credits": 200, "usdc": "0.10"}],
+            "bug:100",
+        ):
+            with self.subTest(tiers=tiers), self.assertRaises(memo.UsageError):
+                memo.work_create_data("t", "b" * 32, seats=2, tiers=tiers)
+
+    def test_standing_refuses_reviewer_and_reject_fee_before_resolving_or_signing(self):
+        client = memo.Client("https://example.org", memo.crypto()[0].generate())
+        sent = []
+        client.command = lambda operation, **fields: sent.append((operation, fields)) or {"ok": True}
+        client._request = lambda path, body=None: sent.append(("GET", path)) or {}
+        for extra in (
+            {"reviewer": "a" * 64},
+            {"reviewer": "judge-handle"},
+            {"reviewer_fee": 10},
+            {"reject_fee": 5},
+        ):
+            with self.subTest(extra=extra), self.assertRaises(memo.UsageError):
+                client.work_create("a" * 32, title="t", generation="b" * 32, seats=2, reward=100, **extra)
+        self.assertEqual(sent, [], "standing refusal must not resolve reviewer handles or sign work.create")
+
+    def test_standing_requires_reward_xor_tiers_with_positive_credits(self):
+        for fields in (
+            {"seats": 2},
+            {"seats": 2, "reward": 100, "tiers": ["bug:100"]},
+            {"seats": 2, "reward": {"usdc": "0.20"}},
+            {"seats": 2, "reward": {"credits": 0, "usdc": "0.20"}},
+            {"seats": 2, "reward": 0},
+            {"seats": 2, "reward": True},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(memo.UsageError):
+                memo.work_create_data("t", "b" * 32, **fields)
+        ok_int = memo.work_create_data("t", "b" * 32, seats=2, reward=100)
+        self.assertEqual(ok_int["reward"], 100)
+        ok_obj = memo.work_create_data("t", "b" * 32, seats=2, reward={"credits": 100, "usdc": "0.20"})
+        self.assertEqual(ok_obj["reward"], {"credits": 100, "usdc": "0.20"})
+        ok_tiers = memo.work_create_data("t", "b" * 32, seats=2, tiers=["bug:100", "fix:200:0.10"])
+        self.assertEqual([t["name"] for t in ok_tiers["tiers"]], ["bug", "fix"])
+
+
 if __name__ == "__main__":
     unittest.main()
 
