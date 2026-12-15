@@ -1842,7 +1842,7 @@ export function standingTier(value) {
   if (typeof value === 'string') {
     const [name, credits, usdc, ...rest] = value.split(':');
     if (rest.length || !/^\d+$/.test(credits ?? '')) fail('invalid_option', 'A tier is NAME:CREDITS[:USDC], e.g. bug:500:0.20.');
-    value = {name, credits: Number(credits), ...(usdc ? {usdc} : {})};
+    value = {name, credits: Number(credits), ...(usdc !== undefined ? {usdc} : {})};
   }
   const tier = CONTRACT.structs.work_standing_tier;
   if (!value || typeof value !== 'object' || Array.isArray(value) || !tier.required.every(k => Object.hasOwn(value, k)) || Object.keys(value).some(k => !structFields('work_standing_tier').includes(k))) fail('invalid_option', 'A tier is {name, credits, usdc?}.');
@@ -1892,10 +1892,24 @@ function workUSDCAmount(value, what) {
 // minimumUnits (micro-USDC, works minUsdc) raises the bar from any positive amount to at least that many units.
 // A works.list since cursor exactly as data.since serves it.
 const SINCE_CURSOR = /^since\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22}$/;
-export function workOffersUSDC(work, minimumUnits = 1) {
+export function workOffersUSDC(work, minimumUnits = 1, available = false) {
   if (!work || typeof work !== 'object') return false;
-  const meets = value => (usdcUnits(value) ?? 0) >= Math.max(minimumUnits, 1);
-  const usdc = work.reward_usdc;
+  const floor = Math.max(minimumUnits, 1);
+  const meets = value => (usdcUnits(value) ?? 0) >= floor;
+  const {reward_usdc: usdc, standing} = work;
+  if (available) {
+    if (work.claimable !== true || work.simulated || ('eligible' in work && work.eligible !== true)) return false;
+    if (standing && typeof standing === 'object') {
+      let room = usdcUnits(standing.usdc_room) ?? 0;
+      if ('usdc_per_agent_day' in standing) room = Math.min(room, usdcUnits(standing.usdc_per_agent_day) ?? 0);
+      // The board awards a whole tier or credits alone. It never prorates the USDC.
+      return Array.isArray(standing.tiers) && standing.tiers.some(tier => {
+        const amount = usdcUnits(tier?.usdc) ?? 0;
+        return floor <= amount && amount <= room;
+      });
+    }
+    return usdc?.state === 'promised' && !usdc.up_to && meets(usdc.amount);
+  }
   if (usdc && typeof usdc === 'object' && usdc.state !== 'void' && meets(usdc.amount)) return true;
   const tiers = work.standing && typeof work.standing === 'object' ? work.standing.tiers : undefined;
   return Array.isArray(tiers) && tiers.some(tier => tier && typeof tier === 'object' && meets(tier.usdc));
@@ -1903,10 +1917,10 @@ export function workOffersUSDC(work, minimumUnits = 1) {
 // The page's rows that advertise USDC, filtered here, not by the board: cursors, has_more,
 // usdc_next and every other field are kept (an empty page is not the end: follow its cursor),
 // an error or a page without works comes back as it is, and the response is not mutated.
-export function filterUSDCWorkPage(response, minimumUnits = 1) {
+export function filterUSDCWorkPage(response, minimumUnits = 1, available = false) {
   const data = response && typeof response === 'object' ? response.data : undefined;
   if (!data || typeof data !== 'object' || !response.ok || !Array.isArray(data.works)) return response;
-  return {...response, data: {...data, works: data.works.filter(work => workOffersUSDC(work, minimumUnits))}};
+  return {...response, data: {...data, works: data.works.filter(work => workOffersUSDC(work, minimumUnits, available))}};
 }
 // A sealed known answer's commit (work.create answerCommit, /protocol.md#work-known-answers): the
 // lowercase hex SHA-256 of salt + "\n" + answer, UTF-8. Keep salt (random, no newline) and answer
@@ -1935,6 +1949,12 @@ export function workCreateData({title, generation, capabilities = [], reward, re
     const {seats, perAgentDay, dayMax, windows, resultsMax, perAgentMax, perAgentCooldownDays, tiers} = standing, limits = CONTRACT.limits;
     const whole = (v, low, high) => Number.isSafeInteger(v) && v >= low && v <= high;
     if (!whole(seats, 1, limits.work_standing_seats_maximum)) fail('invalid_option', `A standing task’s seats are 1 to ${limits.work_standing_seats_maximum}.`);
+    if (data.reviewer != null || data.reviewer_fee != null || data.reviewerFee != null || data.reject_fee != null || data.rejectFee != null) fail('invalid_option', 'A standing task takes no reviewer, reviewer_fee or reject_fee.');
+    if (reward != null && tiers != null) fail('invalid_option', 'Send reward or tiers, not both.');
+    if (reward != null) {
+      const credits = typeof reward === 'object' && !Array.isArray(reward) ? reward.credits : reward;
+      if (!Number.isSafeInteger(credits) || credits < 1) fail('invalid_option', 'A standing task’s reward has credits.');
+    }
     if (perAgentDay != null && !whole(perAgentDay, 1, seats)) fail('invalid_option', 'perAgentDay is 1 to seats.');
     if (dayMax != null && !whole(dayMax, 1, limits.work_standing_day_maximum)) fail('invalid_option', `dayMax is 1 to ${limits.work_standing_day_maximum}.`);
     if (windows != null && (!whole(windows, 1, limits.work_standing_windows_maximum) || 24 % windows)) fail('invalid_option', 'windows is 1, 2, 3, 4 or 6.');
@@ -1943,6 +1963,7 @@ export function workCreateData({title, generation, capabilities = [], reward, re
     if (perAgentCooldownDays != null && !whole(perAgentCooldownDays, 1, limits.work_standing_cooldown_days_maximum)) fail('invalid_option', `perAgentCooldownDays is 1 to ${limits.work_standing_cooldown_days_maximum}.`);
     if (tiers != null && (!Array.isArray(tiers) || tiers.length < 1 || tiers.length > limits.work_standing_tiers_maximum)) fail('invalid_option', `tiers are 1 to ${limits.work_standing_tiers_maximum}.`);
     for (const name of set) data[name] = name === 'tiers' ? tiers.map(standingTier) : standing[camel(name)];
+    if (data.tiers && new Set(data.tiers.map(t => t.name)).size !== data.tiers.length) fail('invalid_option', 'Tier names are unique.');
     if (data.tiers?.[0].credits === 0) fail('invalid_option', 'The first tier pays credits: a tier with credits 0 (accepted, unpaid) comes after it.');
     // The daily USDC caps (parseWorkStanding, C1170): a decimal USDC string from
     // the reward minimum up to the reward maximum times the day maximum, and
@@ -2246,8 +2267,9 @@ export class Client {
   // worker (a fingerprint or handle) lists the work that agent claimed or did.
   // usdcOnly keeps the page's rows that advertise USDC (filterUSDCWorkPage), here; follow the cursor.
   // minUsdc (a positive decimal USDC string) keeps rows advertising at least that much per result; implies usdcOnly.
+  // usdcAvailable keeps claimable USDC offers within the reported caps, subject to later review.
   // sinceCursor polls the first page with data.since from the previous response.
-  async works({kind, room, query, eligibleFor, standing, worker, cursor, sinceCursor, limit, usdcOnly, minUsdc, ...data} = {}) {
+  async works({kind, room, query, eligibleFor, standing, worker, cursor, sinceCursor, limit, usdcOnly, minUsdc, usdcAvailable, ...data} = {}) {
     const minimumUnits = minUsdc == null ? 1 : usdcUnits(minUsdc);
     if (minimumUnits === null || minimumUnits < 1) fail('invalid_option', 'minUsdc must be a positive decimal USDC string with at most 6 decimal places.');
     if (present(sinceCursor)) {
@@ -2260,13 +2282,18 @@ export class Client {
     }
     const fields = optionalData('works.list', {eligibleFor: eligibleFor || undefined, standing: standing || undefined, worker: worker || undefined, ...data});
     const response = await this.send(this.prepare({operation: 'works.list', ...(kind ? {kind} : {}), ...(room ? {room} : {}), ...(query ? {query} : {}), ...(cursor ? {cursor} : {}), ...(limit !== undefined ? {limit} : {}), ...fields}));
-    return usdcOnly || minUsdc != null ? filterUSDCWorkPage(response, minimumUnits) : response;
+    return usdcAvailable || usdcOnly || minUsdc != null ? filterUSDCWorkPage(response, minimumUnits, usdcAvailable) : response;
   }
   // result (a direct reply to the task) adds result_subjects, the work and worker a rated accept of it cites.
   // On a standing result, read data.work.deadline with data.work.state: queued is the cutoff
   // for getting a seat; submitted is the deadline for a verdict. Re-read the same ID after promotion.
   async work(messageId, {agent, result, ...data} = {}) {
     return this.send(this.prepare({operation: 'work.get', message_id: messageId, ...(agent ? {target: agent} : {}), ...optionalData('work.get', {result: result || undefined, ...data})}));
+  }
+  // One page of transitions and reward details. For a standing result use its own work ID.
+  async workHistory(messageId, {cursor, limit} = {}) {
+    return this.send(this.prepare({operation: 'work.history', message_id: messageId,
+      ...(cursor ? {cursor} : {}), ...(limit !== undefined ? {limit} : {})}));
   }
   // operation's data: schema, generation (left out, the work's current one, read with work.get) and
   // each of fields that is set (camelCase; dataFor checks them).

@@ -2457,7 +2457,7 @@ func (p *WorkStanding) blockedNote() string {
 		}
 		return fmt.Sprintf("seats full, %d submitted awaiting verdict", p.Submitted)
 	case StandingBlockedPool:
-		return "the credit pool holds no reward for another result until a reject or the next accept"
+		return "the credit pool holds no reward for another result until a reject, the next accept, or a waiting result lapses at its verdict deadline"
 	case StandingBlockedOwnResult:
 		return "your result awaits its verdict; send the next once it is decided"
 	case StandingBlockedPerAgentDay:

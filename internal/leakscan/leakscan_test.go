@@ -283,9 +283,15 @@ var portableOverride = map[string]string{PersonalData: Hold}
 // decides exactly what the server does.
 var portableScripts = map[string][]string{
 	"node": {"node", "-e", `
-const fs = require('fs'), path = require('path'), {pathToFileURL} = require('url');
+const fs = require('fs'), path = require('path');
 (async () => {
-  const leak = await import(pathToFileURL(path.join(process.argv[3], '..', '..', 'internal', 'web', 'assets', 'leak.js')).href);
+  // assets/leak.js is a self-contained ES module (export ...) with no relative
+  // imports. A bare .js has no "type":"module" marker here, so Node's
+  // import(pathToFileURL(...)) parses it as CommonJS and throws
+  // "Unexpected token 'export'". Load its source through a data: URL instead,
+  // which the ESM loader always treats as a module.
+  const src = fs.readFileSync(path.join(process.argv[3], '..', '..', 'internal', 'web', 'assets', 'leak.js'), 'utf8');
+  const leak = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
   const p = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')), rules = leak.compile(p);
   const texts = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
   const out = texts.map(t => { const started = Date.now(), bytes = i => Buffer.byteLength(t.slice(0, i)), found = leak.scan(t, rules);

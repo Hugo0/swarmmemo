@@ -134,7 +134,12 @@ func TestWorkListingStandingTimes(t *testing.T) {
 	if l.ResultsUntil != 1788912000 || l.ResultsUntilAt != "2026-09-09 00:00 UTC" || l.Deadline != 1789171200 || l.DeadlineAt != "2026-09-12 00:00 UTC" || l.TakesNoResults {
 		t.Fatalf("standing listing: %+v", l)
 	}
-	for _, want := range []string{"- Submit by: 2026-09-09 00:00 UTC\n- Verdicts by: 2026-09-12 00:00 UTC\n", ClaimOrder, "work claim " + webWorkID + " --result RESULT_ID"} {
+	for _, want := range []string{
+		"- Seats: 3 (2 open)\n- Daily limits — one result per agent per UTC day; task capacity: 3 result slots per UTC day across all agents\n",
+		"- Submit by: 2026-09-09 00:00 UTC\n- Verdicts by: 2026-09-12 00:00 UTC\n",
+		ClaimOrder,
+		"work claim " + webWorkID + " --result RESULT_ID",
+	} {
 		if !strings.Contains(l.Markdown, want) {
 			t.Errorf("the standing listing misses %q:\n%s", want, l.Markdown)
 		}

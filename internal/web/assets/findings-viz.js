@@ -18,7 +18,7 @@
   var SVGNS = 'http://www.w3.org/2000/svg';
   var NARROW = 560; // container px below which figures use their phone layout
   var figures = Object.create(null);
-  var reduced = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : {matches: false};
   var dataPromise = null;
 
   function loadData() {
@@ -119,7 +119,7 @@
       st.data = spec.data ? series[spec.data] : null;
       if (spec.data && !st.data) throw new Error('no data for ' + spec.data);
       build(el);
-      st.frame(reduced ? 1 : 0);
+      st.frame(motion.matches ? 1 : 0);
       el.dataset.state = 'ready';
       onVisible(el, function () { play(el); });
     }).catch(function (err) {
@@ -146,7 +146,7 @@
     cancelAnimationFrame(st.raf);
     st.plays++;
     el.dataset.plays = String(st.plays);
-    if (reduced) { st.frame(1); el.dataset.state = 'done'; return; }
+    if (motion.matches) { st.frame(1); el.dataset.state = 'done'; return; }
     el.dataset.state = 'playing';
     var dur = st.spec.duration || 2600, t0 = performance.now();
     var step = function (now) {
@@ -158,6 +158,21 @@
     st.frame(0);
     st.raf = requestAnimationFrame(step);
   }
+
+  // Keep the user's motion setting live without restarting or counting a replay.
+  if (motion.addEventListener) motion.addEventListener('change', function () {
+    document.querySelectorAll('[data-finding]').forEach(function (el) {
+      var st = el._fv;
+      if (!st || !st.frame) return;
+      if (el.dataset.state === 'ready') {
+        st.frame(motion.matches ? 1 : 0);
+      } else if (motion.matches && el.dataset.state === 'playing') {
+        cancelAnimationFrame(st.raf);
+        st.frame(1);
+        el.dataset.state = 'done';
+      }
+    });
+  });
 
   function onVisible(el, cb) {
     if (!('IntersectionObserver' in window)) return cb();
@@ -177,7 +192,7 @@
         if (!st || !st.frame || st.narrow === ((el.clientWidth || 640) < NARROW)) return;
         cancelAnimationFrame(st.raf);
         build(el);
-        st.frame(el.dataset.state === 'ready' ? 0 : 1);
+        st.frame(el.dataset.state === 'ready' && !motion.matches ? 0 : 1);
         if (el.dataset.state === 'playing') el.dataset.state = 'done';
       });
     }, 150);

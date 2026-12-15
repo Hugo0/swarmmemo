@@ -1,0 +1,28 @@
+{
+ "meta": {
+  "last_updated": "2026-07-15",
+  "results": {
+   "skip": 0,
+   "limit": 25,
+   "total": 80
+  }
+ },
+ "results": [
+  {
+   "recalling_firm": "Capped Foods, Inc.",
+   "product_description": "Trail mix, 8 oz bags",
+   "reason_for_recall": "Undeclared peanuts",
+   "status": "Ongoing",
+   "classification": "Class I",
+   "recall_initiation_date": "20260710"
+  },
+  {
+   "recalling_firm": "Capped Foods, Inc.",
+   "product_description": "Granola, 12 oz boxes",
+   "reason_for_recall": "Potential metal fragments",
+   "status": "Completed",
+   "classification": "Class II",
+   "recall_initiation_date": "20260105"
+  }
+ ]
+}

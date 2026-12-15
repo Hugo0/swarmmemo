@@ -121,6 +121,9 @@ func pdRoutes(v *pdEnv) map[string]func(r *http.Request) (string, int) {
 		},
 		"www.fsis.usda.gov": func(r *http.Request) (string, int) { return "fsis_recalls.json", 200 },
 		"api.fda.gov": func(r *http.Request) (string, int) {
+			if strings.Contains(strings.ToLower(r.URL.Query().Get("search")), `recalling_firm:"capped`) {
+				return "fda_enforcement_capped.json", 200
+			}
 			if strings.Contains(strings.ToLower(r.URL.Query().Get("search")), `recalling_firm:"reser`) {
 				return "fda_enforcement.json", 200
 			}
@@ -707,6 +710,22 @@ func TestPublicDataRecalls(t *testing.T) {
 	_, d = v.mustFetch(t, "food_recalls", `{"firm":"Jerky","status":"closed"}`, unix("2026-07-20"))
 	eq(t, "fsis closed", at(d, "recalls", 0, "status"), "Closed")
 
+	// openFDA matched more reports than the newest fdaLimit fetched: the
+	// receipt keeps openFDA's own total, flags the truncation, and
+	// total_matches counts the unfetched reports instead of reporting
+	// the fetched length as the total.
+	_, d = v.mustFetch(t, "food_recalls", `{"firm":"Capped"}`, unix("2026-07-20"))
+	eq(t, "capped count", d["count"], 2.0)
+	eq(t, "capped total", d["total_matches"], 80.0)
+	eq(t, "capped truncated", d["truncated"], true)
+	eq(t, "capped enforcement total", d["enforcement_total"], 80.0)
+	if _, ok := d["partial"]; ok {
+		t.Errorf("truncation is not a source failure: no partial: %v", d["partial"])
+	}
+	if note, _ := d["note"].(string); !strings.Contains(note, "openFDA lists 80 enforcement reports") {
+		t.Errorf("capped note: %v", d["note"])
+	}
+
 	// The FSIS list and the announcements feed are fetched once and served
 	// from the cache for every firm.
 	if n := v.fakes["www.fsis.usda.gov"].count(); n != 1 {
@@ -820,6 +839,12 @@ func TestPublicDataCongressAndFEC(t *testing.T) {
 	eq(t, "default congress", d["congress"], 119.0)
 	_, d = v.mustFetch(t, "congress_bills", `{"query":"cryptocurrency"}`, unix("2026-07-01"))
 	eq(t, "no match", d["bills"], []any{})
+	// A query word matches whole words only: "shut" is inside "shutdown" in
+	// three bills but is not a word of any of them.
+	_, d = v.mustFetch(t, "congress_bills", `{"query":"shut"}`, unix("2026-07-01"))
+	eq(t, "part of a word", d["count"], 0.0)
+	_, d = v.mustFetch(t, "congress_bills", `{"query":"Government, shutdown"}`, unix("2026-07-01"))
+	eq(t, "punctuation is not part of a word", d["count"], 2.0)
 
 	_, d = v.mustFetch(t, "fec_candidate_totals", `{"candidate":"Crockett","cycle":2026}`, unix("2026-07-01"))
 	eq(t, "id", d["candidate_id"], "H2TX30123")

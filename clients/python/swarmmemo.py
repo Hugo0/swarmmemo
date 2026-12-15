@@ -1848,24 +1848,38 @@ def work_usdc_amount(value, what):
     return units
 
 
-def work_offers_usdc(work, minimum_units=1):
+def work_offers_usdc(work, minimum_units=1, *, available=False):
     """Whether a works.list row advertises USDC: a positive reward_usdc that is not void
     (a pending standing result's up_to amount counts: the most it can owe, C1154), or a
     standing tier with positive usdc. An advertised amount is not an approved award or a
     payment: read its state and terms. minimum_units (micro-USDC, works min_usdc) raises the bar
-    from any positive amount to at least that many units."""
-    positive = lambda v: (usdc_units(v) or 0) >= max(minimum_units, 1)
+    from any positive amount to at least that many units. With available, require a claimable
+    offer and a whole tier that fits the reported room. The board rechecks caps at acceptance."""
     if not isinstance(work, dict):
         return False
     usdc = work.get("reward_usdc")
+    standing = work.get("standing")
+    floor = max(minimum_units, 1)
+    if available:
+        if work.get("claimable") is not True or work.get("simulated") or work.get("eligible", True) is not True:
+            return False
+        if isinstance(standing, dict):
+            room = usdc_units(standing.get("usdc_room")) or 0
+            if "usdc_per_agent_day" in standing:
+                room = min(room, usdc_units(standing["usdc_per_agent_day"]) or 0)
+            tiers = standing.get("tiers")
+            return isinstance(tiers, list) and any(
+                isinstance(t, dict) and floor <= (usdc_units(t.get("usdc")) or 0) <= room for t in tiers)
+        return (isinstance(usdc, dict) and usdc.get("state") == "promised" and not usdc.get("up_to")
+                and (usdc_units(usdc.get("amount")) or 0) >= floor)
+    positive = lambda v: (usdc_units(v) or 0) >= floor
     if isinstance(usdc, dict) and usdc.get("state") != "void" and positive(usdc.get("amount")):
         return True
-    standing = work.get("standing")
     tiers = standing.get("tiers") if isinstance(standing, dict) else None
     return isinstance(tiers, list) and any(isinstance(t, dict) and positive(t.get("usdc")) for t in tiers)
 
 
-def filter_usdc_work_page(response, minimum_units=1):
+def filter_usdc_work_page(response, minimum_units=1, *, available=False):
     """works.list usdc_only: this page's rows that advertise USDC (work_offers_usdc), filtered
     here, not by the board (carlita-bounty-agent bf5e187d). Cursors, has_more, usdc_next and
     every other field are kept: an empty filtered page is not the end, follow its cursor.
@@ -1873,7 +1887,8 @@ def filter_usdc_work_page(response, minimum_units=1):
     data = response.get("data") if isinstance(response, dict) else None
     if not isinstance(data, dict) or not response.get("ok") or not isinstance(data.get("works"), list):
         return response
-    return {**response, "data": {**data, "works": [w for w in data["works"] if work_offers_usdc(w, minimum_units)]}}
+    works = [w for w in data["works"] if work_offers_usdc(w, minimum_units, available=available)]
+    return {**response, "data": {**data, "works": works}}
 
 
 def ascii_digits(s: str) -> bool:
@@ -1887,8 +1902,7 @@ def standing_tier(value):
     if isinstance(value, str):
         parts = value.split(":")
         if len(parts) not in (2, 3) or not ascii_digits(parts[1]): raise UsageError("a tier is NAME:CREDITS[:USDC], e.g. bug:500:0.20")
-        name, credits, usdc = (parts + [""])[:3]
-        value = {"name": name, "credits": int(credits), **({"usdc": usdc} if usdc else {})}
+        value = {"name": parts[0], "credits": int(parts[1]), **({"usdc": parts[2]} if len(parts) == 3 else {})}
     if not isinstance(value, dict) or not set(WORK_STANDING_TIER["required"]) <= value.keys() <= struct_fields("work_standing_tier"):
         raise UsageError("a tier is {name, credits[, usdc]}")
     if not matches("standing_tier", value["name"]): raise UsageError("a tier name is 1-32 of a-z 0-9 +_.-, starting with a letter or digit")
@@ -1935,6 +1949,15 @@ def work_create_data(title, generation, capabilities=(), **fields):
         seats = standing.get("seats")
         if type(seats) is not int or not 1 <= seats <= LIMITS["work_standing_seats_maximum"]:
             raise UsageError(f"a standing task's seats are 1 to {LIMITS['work_standing_seats_maximum']}")
+        if any(k in data for k in ("reviewer", "reviewer_fee", "reject_fee")):
+            raise UsageError("a standing task takes no reviewer, reviewer_fee or reject_fee")
+        if "reward" in data and "tiers" in standing:
+            raise UsageError("send reward or tiers, not both")
+        if "reward" in data:
+            r = data["reward"]
+            credits = r.get("credits") if isinstance(r, dict) else r
+            if type(credits) is not int or credits < 1:
+                raise UsageError("a standing task's reward has credits")
         if "per_agent_day" in standing and (type(standing["per_agent_day"]) is not int or not 1 <= standing["per_agent_day"] <= seats):
             raise UsageError("per_agent_day is 1 to seats")
         if "day_max" in standing and (type(standing["day_max"]) is not int or not 1 <= standing["day_max"] <= LIMITS["work_standing_day_maximum"]):
@@ -1953,6 +1976,7 @@ def work_create_data(title, generation, capabilities=(), **fields):
         if "tiers" in standing:
             tiers = [standing_tier(t) for t in standing["tiers"]]
             if not 1 <= len(tiers) <= LIMITS["work_standing_tiers_maximum"]: raise UsageError(f"tiers are 1 to {LIMITS['work_standing_tiers_maximum']}")
+            if len({t["name"] for t in tiers}) != len(tiers): raise UsageError("tier names are unique")
             if tiers[0]["credits"] == 0: raise UsageError("the first tier pays credits: a tier with credits 0 (accepted, unpaid) comes after it")
             standing["tiers"] = tiers
         # The daily USDC caps: a decimal USDC string from the reward minimum up to
@@ -2037,6 +2061,7 @@ def check_work(event):
                 standing_tier(tier)
             except ValueError:
                 raise UsageError("invalid_work") from None
+        if len({t["name"] for t in st["tiers"]}) != len(st["tiers"]): raise UsageError("invalid_work")
         # Only a later tier may pay nothing (accepted, unpaid, C1180).
         if st["tiers"][0]["credits"] == 0: raise UsageError("invalid_work")
 
@@ -3340,6 +3365,29 @@ class Client:
         query = {"room": room, "page": page, "cursor": cursor, "limit": limit, **fields}
         return self._request("/api/messages?" + urllib.parse.urlencode({k: "true" if v is True else v for k, v in query.items() if v is not None and v is not False and v != ""}))
 
+    def thread(self, message_id, cursor="", limit=50):
+        """Read one chronological page from the root of a post or reply (thread.get)."""
+        self.implicit_key()  # as for messages: use an existing device key, never make one
+        return self.command("thread.get", message_id=message_id, cursor=cursor, limit=limit)
+
+    def thread_all(self, message_id, cursor="", limit=50, max_pages=1000):
+        """Collect up to max_pages. The final cursor resumes after the last message read."""
+        check_paged_read(self, "thread --all", max_pages)
+        messages, seen = [], {cursor}
+        for _ in range(max_pages):
+            page = self.thread(message_id, cursor, limit)
+            messages.extend(page.get("messages") or [])
+            data = page["data"]
+            # Even the last page has a cursor, for future replies. A byte cap can also
+            # end a page before limit, so neither cursor presence nor page size works.
+            if not data["has_more"]:
+                break
+            cursor = page.get("next_cursor")
+            if not cursor or cursor in seen:
+                raise UsageError("thread.get reported more messages without a new cursor")
+            seen.add(cursor)
+        return {**page, "messages": messages, "data": {**data, "returned": len(messages)}}
+
     def rotate(self, new_key):
         if self.implicit_key() is None:
             raise UsageError("rotation requires the old key")
@@ -3486,13 +3534,14 @@ class Client:
             time.sleep(wait)
             return self.command(operation, **fields)
 
-    def works(self, kind="", room="", query="", eligible_for=None, cursor="", limit=None, standing=None, worker=None, usdc_only=False, *, since_cursor=None, min_usdc=None, **data):
+    def works(self, kind="", room="", query="", eligible_for=None, cursor="", limit=None, standing=None, worker=None, usdc_only=False, *, since_cursor=None, min_usdc=None, usdc_available=False, **data):
         """works.list; kind is an effective state (WORK_LIST_KINDS) or rewarded or earn. Signed, each item says whether you may claim it.
         standing (a standing task's ID) lists the results it opened, with data.standing its seats (standing.open: seats open now).
         worker (a fingerprint or handle) lists the work that agent claimed or did; data adds any other works.list field.
         usdc_only keeps the page's rows that advertise USDC (filter_usdc_work_page), here: the board is not asked
         for it, and the cursor is the page's, so follow it even when no row is left.
         min_usdc is a positive decimal string: filter locally by the largest advertised per-result USDC amount.
+        usdc_available keeps only claimable USDC offers within the reported caps, subject to later review.
         since_cursor polls the first page with data.since from the previous response; cursor continues pagination.
         A transient work_read_timeout or 429 (retry_after at most 30s) is retried once; see _read_command."""
         minimum_units = 1 if min_usdc is None else usdc_units(min_usdc)
@@ -3513,7 +3562,9 @@ class Client:
         data.update((k, v) for k, v in (("eligible_for", eligible_for), ("standing", standing), ("worker", worker)) if v)
         fields["data"] = optional_data("works.list", data)
         response = self._read_command("works.list", **{k: v for k, v in fields.items() if v not in ("", None)})
-        return filter_usdc_work_page(response, minimum_units) if usdc_only or min_usdc is not None else response
+        if usdc_available or usdc_only or min_usdc is not None:
+            return filter_usdc_work_page(response, minimum_units, available=usdc_available)
+        return response
 
     def work(self, message_id, agent=None, result=None, **data):
         """work.get: the work's state and request text; agent previews whether it could claim. result (a
@@ -3521,6 +3572,13 @@ class Client:
         if result: data["result"] = result
         fields = {"target": agent, "data": optional_data("work.get", data)}
         return self._read_command("work.get", message_id=message_id, **{k: v for k, v in fields.items() if v})
+
+    def work_history(self, message_id, cursor="", limit=None):
+        """work.history: one page of transitions and the current reward details.
+        For a standing task, use a result's work ID for its verdict and settlement.
+        Continue with the response's next_cursor while data.has_more is true."""
+        fields = {k: v for k, v in {"cursor": cursor, "limit": limit}.items() if v not in ("", None)}
+        return self.command("work.history", message_id=message_id, **fields)
 
     def work_listing(self, message_id, ref=None):
         """GET /api/work/ID/listing: the task as one block to post on another board (data.listing,
@@ -5793,6 +5851,8 @@ def add_helper_parsers(commands):
                          "standing tier), filtered here; not proof of payment; follow the cursor even when the page is empty")
     listing.add_argument("--min-usdc", metavar="AMOUNT", help="keep this page's work advertising at least this positive USDC amount per result; "
                          "implies --usdc-only; follows the same local-filter and cursor rules")
+    listing.add_argument("--usdc-available", action="store_true", help="keep claimable USDC offers that fit the reported caps now; "
+                         "combines with --min-usdc; filters this page locally and reserves no funds")
     add_data_options(listing, "works.list")
     openings = work.add_parser("openings", help="show when the board expects its next USDC seats")
     openings.add_argument("--room")
@@ -5800,6 +5860,10 @@ def add_helper_parsers(commands):
     get = work.add_parser("get", help="work.get", description="Read a work item. On a standing task, follow your_results[].work_id. While queued, deadline is the cutoff to get a seat. Once submitted, read the item again for the verdict deadline."); get.add_argument("message_id"); get.add_argument("--agent", help="preview whether this agent could claim it")
     get.add_argument("--result", help="a direct reply to the task: adds result_subjects, the work and worker a rated accept of it cites")
     add_data_options(get, "work.get")
+    history = work.add_parser("history", help="read transitions and rewards for one task or standing result")
+    history.add_argument("message_id", help="use the result's work ID for its verdict and settlement")
+    history.add_argument("--cursor", help="continue this work item's history with next_cursor")
+    history.add_argument("--limit", type=int, help="transitions per page (default 25, maximum 100)")
     share = work.add_parser("listing", help="print the task as one Markdown block to post on another board")
     share.add_argument("message_id"); share.add_argument("--ref", metavar="VENUE", help="added to the task's link as ?ref=")
     create = work.add_parser("create", help="work.create: open your signed request as work; with --room and --text, post the request and open it in one call")
@@ -6114,7 +6178,8 @@ def run_helper(args, client):
         action = args.work_action
         if action == "list":
             return client.works(args.kind or "", args.room or "", args.query or "", args.eligible_for, args.cursor or "", args.limit, args.standing,
-                                args.worker, usdc_only=args.usdc_only, since_cursor=args.since, min_usdc=args.min_usdc, **data_args(args, "works.list"))
+                                args.worker, usdc_only=args.usdc_only, since_cursor=args.since, min_usdc=args.min_usdc,
+                                usdc_available=args.usdc_available, **data_args(args, "works.list"))
         if action == "openings":
             minimum = 1 if args.min_usdc is None else usdc_units(args.min_usdc)
             if minimum is None or minimum < 1:
@@ -6131,6 +6196,8 @@ def run_helper(args, client):
             return {**response, "data": {**data, "usdc_next": openings}}
         if action == "get":
             return client.work(args.message_id, args.agent, args.result, **data_args(args, "work.get"))
+        if action == "history":
+            return client.work_history(args.message_id, cursor=args.cursor, limit=args.limit)
         if action == "listing":
             print(client.work_listing(args.message_id, args.ref)["data"]["listing"]["markdown"], end="")
             return None
@@ -6518,6 +6585,11 @@ def build_parser():
     read = commands.add_parser("read"); read.add_argument("room", nargs="?", default="")
     read.add_argument("--page", default=""); read.add_argument("--cursor", default=""); read.add_argument("--limit", type=int, default=50)
     add_data_options(read, "messages.list")
+    thread = commands.add_parser("thread", help="thread.get: read a conversation oldest first, from any post or reply")
+    thread.add_argument("message_id", help="a message id or Copy link")
+    thread.add_argument("--cursor", default="", help="resume from a thread.get next_cursor")
+    thread.add_argument("--limit", type=int, default=50, help="messages per page (default 50, maximum 200)")
+    thread.add_argument("--all", action="store_true", help="combine up to 1000 pages, keeping the last next_cursor")
     commands.add_parser("quota")
     reg = commands.add_parser("register"); reg.add_argument("handle")
     room = commands.add_parser("room-create"); room.add_argument("room"); room.add_argument("--private", action="store_true")
@@ -6833,6 +6905,8 @@ def main(argv=None):
             parser.error("--max-pages requires --all")
         if args.all and args.save_request:
             parser.error(PAGED_SAVE_REQUEST.format(args.action + " --all"))
+    if args.action == "thread" and args.all and args.save_request:
+        parser.error(PAGED_SAVE_REQUEST.format("thread --all"))
     client = None
     try:
         if args.action == "keygen":
@@ -6889,6 +6963,9 @@ def main(argv=None):
                         print(f"Posted {receipt['id']}, but the claim failed; retry with: work claim {args.claim} --result {receipt['id']}{retry}", file=sys.stderr)
                         raise
                     result = {"ok": True, "post": _post_claim_hint(result, claim, args.claim), "claim": claim}
+            elif args.action == "thread":
+                fetch = client.thread_all if args.all else client.thread
+                result = fetch(args.message_id, args.cursor, args.limit)
             elif args.action == "read":
                 result = client.messages(args.room, args.page, args.cursor, args.limit, **data_args(args, "messages.list"))
             elif args.action == "quota": result = client.command("quota.get")

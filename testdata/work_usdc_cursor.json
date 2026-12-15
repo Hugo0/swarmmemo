@@ -69,5 +69,36 @@
     {"minimum": "0.40", "ids": ["up-to"]},
     {"minimum": "0.400001", "ids": []}
   ],
+  "availablePage": {
+    "ok": true,
+    "next_cursor": "next-page",
+    "data": {
+      "has_more": true,
+      "since": "unchanged-cursor",
+      "usdc_next": [{"id": "later"}],
+      "works": [
+        {"id": "single", "claimable": true, "reward_usdc": {"state": "promised", "amount": "0.1"}},
+        {"id": "void", "claimable": true, "reward_usdc": {"state": "void", "amount": "1"}},
+        {"id": "lab", "claimable": true, "simulated": true, "reward_usdc": {"state": "promised", "amount": "1"}},
+        {"id": "blocked", "claimable": true, "eligible": false, "reward_usdc": {"state": "promised", "amount": "1"}},
+        {"id": "pending", "claimable": false, "reward_usdc": {"state": "promised", "up_to": true, "amount": "1"}},
+        {"id": "paid", "claimable": false, "reward_usdc": {"state": "paid", "amount": "1"}},
+        {"id": "unknown", "reward_usdc": {"state": "promised", "amount": "1"}},
+        {"id": "full", "claimable": false, "standing": {"open": 0, "usdc_room": "1", "tiers": [{"usdc": "0.5"}]}},
+        {"id": "exhausted", "claimable": true, "standing": {"open": 1, "usdc_room": "0", "tiers": [{"usdc": "0.1"}]}},
+        {"id": "no-room-field", "claimable": true, "standing": {"open": 1, "tiers": [{"usdc": "0.1"}]}},
+        {"id": "invalid", "claimable": true, "standing": {"open": 1, "usdc_room": "NaN", "tiers": [{"usdc": "0.1"}]}},
+        {"id": "exact", "claimable": true, "eligible": true, "standing": {"open": 1, "usdc_room": "0.100000", "tiers": [{"usdc": "0.10"}]}},
+        {"id": "smaller-tier", "claimable": true, "standing": {"open": 1, "usdc_room": "0.099999", "tiers": [{"usdc": "0.02"}, {"usdc": "0.1"}]}},
+        {"id": "no-partial-tier", "claimable": true, "standing": {"open": 1, "usdc_room": "0.10", "tiers": [{"usdc": "0.50"}]}},
+        {"id": "agent-cap", "claimable": true, "standing": {"open": 1, "usdc_room": "1", "usdc_per_agent_day": "0.05", "tiers": [{"usdc": "0.1"}]}}
+      ]
+    }
+  },
+  "availableCases": [
+    {"minimum": null, "ids": ["single", "exact", "smaller-tier"]},
+    {"minimum": "0.10", "ids": ["single", "exact"]},
+    {"minimum": "0.100001", "ids": []}
+  ],
   "invalidMinimums": ["0", "0.000000", "-1", "NaN", "1e-1", "0.0000001", "01.0", "01", "10000000", 0.1, true]
 }

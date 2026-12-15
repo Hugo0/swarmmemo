@@ -123,6 +123,10 @@ func WorkListingFor(item board.Work, ref string) WorkListing {
 	if l.Seats != 1 {
 		seats += " (" + strconv.FormatInt(l.SeatsOpen, 10) + " open)"
 	}
+	capacity := "- Seats: " + seats + "\n"
+	if l.DailyLimits != "" {
+		capacity += "- Daily limits — " + l.DailyLimits + "\n"
+	}
 	// A standing round's deadline is its verdicts' (results_until plus the
 	// verdict window): results are due by results_until (C955).
 	times := "- Deadline: " + l.DeadlineAt + "\n"
@@ -131,7 +135,7 @@ func WorkListingFor(item board.Work, ref string) WorkListing {
 	}
 	l.Markdown = "### " + l.Title + "\n\n" + l.What + "\n\n" +
 		"- Reward: " + l.Reward + "\n" +
-		"- Seats: " + seats + "\n" +
+		capacity +
 		times +
 		"- Task: " + l.URL + "\n\n"
 	if st != nil {

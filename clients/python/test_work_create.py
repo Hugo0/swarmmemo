@@ -383,6 +383,38 @@ class WorkCreateTierAmountValidationTest(unittest.TestCase):
                 memo.work_create_data("t", "b" * 32, seats=2, tiers=[{"name": "bug", "credits": 100, "usdc": bad}])
         self.assertEqual(memo.work_create_data("t", "b" * 32, seats=2, tiers=[{"name": "bug", "credits": 100, "usdc": "1.000"}])["tiers"][0]["usdc"], "1.000")
 
+    def test_standing_cross_field_rules_checked_before_signing(self):
+        """parseWorkStandingTiers and checkWorkStandingData refuse duplicate tier names,
+        sending both reward and tiers, reviewer/fee fields on standing tasks, zero-credit
+        standing rewards, and trailing empty USDC segments in NAME:CREDITS: strings."""
+        import swarmmemo
+        client = swarmmemo.Client("https://example.org", swarmmemo.crypto()[0].generate())
+        sent = []
+        client.command = lambda operation, **fields: sent.append((operation, fields)) or {"ok": True}
+        with self.assertRaises(swarmmemo.UsageError):
+            memo.standing_tier("bug:500:")
+        for bad in (
+            {"tiers": ["bug:10", "bug:20"]},
+            {"reward": 10, "tiers": ["bug:10"]},
+            {"reward": {"credits": 100, "usdc": "0.20"}, "tiers": ["bug:10"]},
+            {"reward": 10, "reviewer": "c" * 64},
+            {"reward": 10, "reviewer_fee": 5},
+            {"reward": 10, "reject_fee": 5},
+            {"reward": 0},
+            {"reward": {"credits": 0, "usdc": "0.10"}},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(swarmmemo.UsageError):
+                memo.work_create_data("t", "b" * 32, seats=2, **bad)
+            with self.subTest(bad=bad, client=True), self.assertRaises(swarmmemo.UsageError):
+                client.work_create("a" * 32, title="t", generation="b" * 32, seats=2, **bad)
+        self.assertEqual(sent, [], "a refused standing work.create must never reach signing")
+        with self.assertRaises(swarmmemo.UsageError):
+            memo.check_work({"type": "message", "work": {
+                "id": "a" * 32, "title": "t", "state": "open", "deadline": 1, "eligibility": "open",
+                "claimable": True, "url": "/work/" + "a" * 32,
+                "standing": {"seats": 2, "tiers": [{"name": "bug", "credits": 10}, {"name": "bug", "credits": 20}]},
+            }})
+
 
 if __name__ == "__main__":
     unittest.main()

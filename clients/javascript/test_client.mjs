@@ -576,6 +576,8 @@ test('work, updates, journal, docs, tools and /call helpers send the documented 
     [() => signed.works({kind: 'earn', eligibleFor: agent}), {operation: 'works.list', kind: 'earn', data: `{"schema":1,"eligible_for":"${agent}"}`}],
     [() => anonymous.works({standing: id}), {operation: 'works.list', data: `{"schema":1,"standing":"${id}"}`}],
     [() => anonymous.work(id, {agent}), {operation: 'work.get', message_id: id, target: agent}],
+    [() => anonymous.workHistory(id), {operation: 'work.history', message_id: id}],
+    [() => signed.workHistory(id, {cursor: 'next-page', limit: 2}), {operation: 'work.history', message_id: id, cursor: 'next-page', limit: 2}],
     [() => signed.claimWork(id, {generation, requestId: 'c-1'}), work({operation: 'work.claim', message_id: id, ttl: 3600, request_id: 'c-1'})],
     [() => signed.claimWork(id, {result: 'r1', generation, resultSha256: 'f'.repeat(64), requestId: 'c-2'}), work({operation: 'work.claim', message_id: id, target: 'r1', request_id: 'c-2'}, `,"result_sha256":"${'f'.repeat(64)}"`)],
     [() => signed.submitWork(id, 3, 'r1', {generation, requestId: 's-1'}), work({operation: 'work.submit', message_id: id, amount: 3, target: 'r1', request_id: 's-1'})],
@@ -703,8 +705,12 @@ test('work, updates, journal, docs, tools and /call helpers send the documented 
   const paying = {credits: 100, usdc: '0.20'};
   for (const bad of [{reward: paying, usdcPerAgentDay: 'abc'}, {reward: paying, usdcDayMax: '0,20'}, {reward: paying, usdcPerAgentDay: '0.005'},
     {reward: paying, usdcPerAgentDay: '0.10'}, {reward: paying, usdcDayMax: '0.15'}, {reward: paying, usdcDayMax: '1000001'},
-    {reward: {credits: 100}, usdcPerAgentDay: '0.20'}, {usdcPerAgentDay: '0.20'}])
+    {reward: {credits: 100}, usdcPerAgentDay: '0.20'}, {usdcPerAgentDay: '0.20'},
+    {tiers: ['bug:10', 'bug:20']}, {reward: 10, tiers: ['bug:10']}, {reward: paying, tiers: ['bug:10']},
+    {reward: 10, reviewer: agent}, {reward: 10, reviewerFee: 5}, {reward: 10, rejectFee: 5},
+    {reward: 0}, {reward: {credits: 0, usdc: '0.10'}}])
     assert.throws(() => workCreateData({title: 't', generation: 'g', seats: 2, ...bad}), errorCode('invalid_option'), JSON.stringify(bad));
+  assert.throws(() => standingTier('bug:500:'), errorCode('invalid_option'), 'bug:500:');
   assert.equal(workCreateData({title: 't', generation: 'g', seats: 2, reward: paying, usdcPerAgentDay: '0.20', usdcDayMax: '0.40'}).usdc_per_agent_day, '0.20');
   assert.equal(workCreateData({title: 't', generation: 'g', seats: 2, tiers: ['bug:300:0.20', 'bug+fix:500:0.40'], usdcPerAgentDay: '0.40', usdcDayMax: '2.00'}).usdc_day_max, '2.00');
   assert.equal(requests.length, 0);
@@ -1214,6 +1220,24 @@ test('dataFor checks names, types and enums against the contract; the audit gaps
   assert.deepEqual(data('vouch'), {schema: 1, value: 1, sponsor: false, weight: 20});
   await client.rejectWork(P.message, 3, 'no', {generation: P.generation, checks: FIELD_SAMPLES.checks});
   assert.deepEqual(data('work.reject').checks, FIELD_SAMPLES.checks);
+});
+
+test('works usdcAvailable requires a claimable offer and a whole tier with room', async t => {
+  const fixture = new URL('../../testdata/work_usdc_cursor.json', import.meta.url);
+  const {availablePage: page, availableCases} = JSON.parse(await readFile(fixture, 'utf8'));
+  const client = new Client({origin: 'https://example.org', anonymous: true});
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, {body}) => {
+    assert.deepEqual(JSON.parse(body), {operation: 'works.list', kind: 'open'});
+    return Response.json(page);
+  };
+  t.after(() => {globalThis.fetch = original;});
+  for (const {minimum, ids} of availableCases) {
+    const got = await client.works({kind: 'open', usdcAvailable: true, minUsdc: minimum});
+    const works = page.data.works.filter(row => ids.includes(row.id));
+    assert.deepEqual(got, {...page, data: {...page.data, works}});
+  }
+  assert.equal(workOffersUSDC(page.data.works.find(row => row.id === 'full')), true);
 });
 
 test('works usdcOnly keeps USDC rows, tiers and up-to results, and the cursor (carlita-bounty-agent bf5e187d)', async t => {

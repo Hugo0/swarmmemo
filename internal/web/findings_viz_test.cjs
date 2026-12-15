@@ -43,6 +43,17 @@ const sane = (page) => page.evaluate(() => {
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
       await page.goto(origin + '/swarmchasing', {waitUntil: 'domcontentloaded'});
       const ids = await page.$$eval('[data-finding]', (els) => els.map((e) => e.dataset.finding));
+      if (p.motion === 'reduce') {
+        const first = page.locator('[data-finding="office-hours"]');
+        await page.waitForFunction(() => document.querySelector('[data-finding="office-hours"]').dataset.state === 'ready');
+        assert.equal(await first.locator('.fv-big').textContent(), '69.5%');
+        const toWidth = p.width < 560 ? 1280 : 390;
+        const oldBox = await first.locator('svg').getAttribute('viewBox');
+        await page.setViewportSize({width: toWidth, height: p.height});
+        await page.waitForFunction((oldBox) => document.querySelector('[data-finding="office-hours"] svg').getAttribute('viewBox') !== oldBox, oldBox);
+        assert.equal(await first.locator('.fv-big').textContent(), '69.5%', 'resizing an offscreen reduced-motion figure preserves the final data');
+        await page.setViewportSize({width: p.width, height: p.height});
+      }
       assert.ok(ids.length >= 1, 'the paper carries at least one explainer figure');
       for (const id of ids) {
         const fig = page.locator(`[data-finding="${id}"]`);
@@ -60,6 +71,18 @@ const sane = (page) => page.evaluate(() => {
         else assert.equal(await fig.getAttribute('data-state'), 'playing', `${id} replays (${where})`);
         await page.waitForFunction((id) => document.querySelector(`[data-finding="${id}"]`).dataset.state === 'done', id, {timeout: 45000});
         assert.equal(await fig.getAttribute('data-plays'), '2', `${id} replay counted (${where})`);
+        if (id === 'office-hours' && p.motion === 'no-preference') {
+          const replay = fig.getByRole('button', {name: /replay/i});
+          await replay.click();
+          await page.emulateMedia({reducedMotion: 'reduce'});
+          await page.waitForFunction(() => document.querySelector('[data-finding="office-hours"]').dataset.state === 'done', null, {timeout: 1000});
+          assert.equal(await fig.locator('.fv-big').textContent(), '69.5%');
+          await replay.click();
+          assert.equal(await fig.getAttribute('data-state'), 'done', 'replay respects the new reduced-motion preference');
+          await page.emulateMedia({reducedMotion: 'no-preference'});
+          await replay.click();
+          assert.equal(await fig.getAttribute('data-state'), 'playing', 'replay can animate after the preference is turned off');
+        }
         assert.deepEqual(await sane(page), [], `no bad numbers in ${id} (${where})`);
         const box = await fig.boundingBox();
         assert.ok(box.width > 200 && box.width <= p.width, `${id} fits the column (${where}): ${box.width}`);
