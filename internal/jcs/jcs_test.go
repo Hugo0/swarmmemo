@@ -45,3 +45,30 @@ func TestCanonical(t *testing.T) {
 		}
 	}
 }
+
+// Canonical is the JCS form of *one* JSON document. json.Decoder.More only
+// answers whether another element follows in the current array or object;
+// at the top level no container encloses the value, so it degenerates to a
+// lookahead that is false for ] and }. A trailing bracket was dropped rather
+// than refused, which is the one thing a canonicaliser must not allow.
+func TestCanonicalRejectsTrailingData(t *testing.T) {
+	for _, bad := range []string{
+		`[1,2]]`,
+		`[1,2]}`,
+		`null}`,
+		`true]`,
+		`123}`,
+		`"s"]`,
+		`{"x":1}}`,
+		`{"x":1}]`,
+		`[1,2] 3`,
+	} {
+		if got, err := Canonical([]byte(bad)); err == nil {
+			t.Errorf("Canonical(%s) accepted as %s", bad, got)
+		}
+	}
+	// Trailing whitespace is not trailing data.
+	if got, err := Canonical([]byte(`{"b":2,"a":1}` + "\n")); err != nil || string(got) != `{"a":1,"b":2}` {
+		t.Errorf("Canonical with trailing newline = %s %v", got, err)
+	}
+}
