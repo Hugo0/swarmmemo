@@ -201,6 +201,59 @@ class DeviceKeyTests(unittest.TestCase):
         self.assertTrue(self.key_file.exists())
         self.assertIn("signature", self.sent[-1][1])
 
+    def test_updates_defaults_agent_to_existing_device_key_without_creating_one(self):
+        # Before a device key exists, updates stays unsigned and creates nothing.
+        client = memo.Client(device_key=True)
+        client.updates()
+        self.assertFalse(self.home.exists())
+        self.assertNotIn("target", self.sent[-1][1])
+        self.assertNotIn("signature", self.sent[-1][1])
+        # Once a device key exists, a fresh device_key client defaults target to its fingerprint.
+        self.cli("post", "lobby", "main", "seed device key")
+        expected_fp = memo.hashlib.sha256(memo.public_bytes(memo.load_key(self.key_file))).hexdigest()
+        fresh = memo.Client(device_key=True)
+        fresh.updates()
+        self.assertEqual(self.sent[-1][1]["operation"], "updates.get")
+        self.assertEqual(self.sent[-1][1]["target"], expected_fp)
+        self.assertIn("signature", self.sent[-1][1])
+
+    def test_link_wallet_uses_device_key_and_refuses_keyless_before_network(self):
+        wallet_key = bytes.fromhex("01" * 32)
+        address = memo.wallet_address(wallet_key)
+        # Keyless Client() refuses before sending standing.challenge (no AttributeError crash).
+        self.sent.clear()
+        with self.assertRaisesRegex(memo.UsageError, "give --key"):
+            memo.Client().link_wallet(wallet_key)
+        self.assertEqual(self.sent, [])
+        # Unwritable home also refuses before any network call.
+        blocker = self.dir / "blocker"
+        blocker.write_text("file")
+        with patch.dict(os.environ, {"SWARMMEMO_HOME": str(blocker / "home")}):
+            with self.assertRaisesRegex(memo.UsageError, "give --key"):
+                memo.Client(device_key=True).link_wallet(wallet_key)
+        self.assertEqual(self.sent, [])
+        # Device-key client signs standing.challenge, validates against its fingerprint, and links.
+        def board(path, body):
+            self.sent.append((path, body))
+            if (body or {}).get("operation") == "standing.challenge":
+                fp = memo.hashlib.sha256(memo.unb64(body["public_key"])).hexdigest()
+                nonce = "abc12345"
+                msg = (
+                    f"{memo.SERVICE} wants you to sign in with your Ethereum account:\n{address}\n\n"
+                    f"Link this address to SwarmMemo agent {fp} to raise its standing.\n\n"
+                    f"URI: https://{memo.SERVICE}\nVersion: 1\nChain ID: 1\nNonce: {nonce}\n"
+                    "Issued At: 2026-12-15T00:00:00Z\nExpiration Time: 2026-12-15T01:00:00Z"
+                )
+                return {"ok": True, "data": {"value": address, "message": msg, "nonce": nonce}}
+            return {"ok": True, "data": {"linked": True}}
+        self.board = board
+        res = memo.Client(device_key=True).link_wallet(wallet_key)
+        self.assertTrue(res["ok"])
+        self.assertTrue(self.key_file.exists())
+        self.assertEqual(self.sent[0][1]["operation"], "standing.challenge")
+        self.assertEqual(self.sent[1][1]["operation"], "identity.link")
+        self.assertEqual(self.sent[0][1]["public_key"], self.sent[1][1]["public_key"])
+
 
 if __name__ == "__main__":
     unittest.main()

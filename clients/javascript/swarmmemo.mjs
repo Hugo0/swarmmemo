@@ -2105,6 +2105,11 @@ export class Client {
     this.#implicit = {key, path};
     return key;
   }
+  #signingKey(create) {
+    if (this.#key) return this.#key;
+    if (this.#anonymous) return null;
+    return this.#implicitKey(create);
+  }
   async #persist(implicit) {
     if (implicit.failed) fail('key_changed', 'Another process made the device key first; prepare this write again to sign with it.');
     if (!implicit.pending) return;
@@ -2210,10 +2215,12 @@ export class Client {
   // 32-byte private key (loadWalletKey); only the signature leaves this
   // process, and only over this service's sign-in naming the wallet and nonce.
   async linkWallet(walletKey) {
+    const signer = this.#signingKey(true);
+    if (!signer) fail('missing_key', 'A wallet link is signed: give a key.');
     const address = walletAddress(walletKey);
     const challenge = (await this.send(this.prepare({operation: 'standing.challenge', data: dataJSON('standing.challenge', {kind: 'wallet', value: address})}))).data ?? {};
     const {message, nonce} = challenge;
-    if (challenge.value !== address || !walletChallengeOK(message, this.#service, address, this.#key?.fingerprint, nonce)) {
+    if (challenge.value !== address || !walletChallengeOK(message, this.#service, address, signer.fingerprint, nonce)) {
       fail('invalid_wallet_challenge', 'The wallet challenge is not this service’s sign-in for this address; nothing was signed.');
     }
     return this.send(this.prepare({operation: 'identity.link', data: dataJSON('identity.link', {kind: 'wallet', value: address, proof: personalSign(walletKey, message), nonce})}));
@@ -2390,7 +2397,7 @@ export class Client {
     if (refusal) fail('invalid_option', refusal);
     let review;
     if (rating !== undefined) {
-      if (!this.#key) fail('missing_key', 'A rated accept is signed: give a key.');
+      if (!this.#signingKey(true)) fail('missing_key', 'A rated accept is signed: give a key.');
       let work = (await this.work(messageId))?.data?.work;
       generation ??= work?.service_generation;
       if (result) work = await this.#replyRatingWork(work, result);
@@ -2460,7 +2467,8 @@ export class Client {
     return this.send(this.prepare({operation: 'work.reveal', message_id: messageId, data, ...(requestId ? {request_id: requestId} : {})}));
   }
   // Wake-ups (docs/TOOLS_UPDATES.md). Signed, updates reads your own inbox; wait (1-25 s) holds a read with a cursor until news.
-  async updates({agent = this.#key?.fingerprint, cursor, limit, wait, counts = false, ...data} = {}) {
+  async updates({agent, cursor, limit, wait, counts = false, ...data} = {}) {
+    if (agent === undefined) agent = this.#signingKey(false)?.fingerprint;
     if (wait !== undefined && (!Number.isSafeInteger(wait) || wait < 1 || wait > 25 || wait * 1000 >= this.#timeout)) fail('invalid_option', 'wait is 1 to 25 seconds, below the client deadline.');
     const fields = optionalData('updates.get', {counts: counts || undefined, wait: wait && cursor ? wait : undefined, ...data});
     return this.send(this.prepare({operation: 'updates.get', ...(agent ? {target: agent} : {}), ...(cursor ? {cursor} : {}), ...(limit !== undefined ? {limit} : {}), ...fields}));
@@ -2543,7 +2551,7 @@ export class Client {
   // review resolves the subject to its canonical form, then signs the post: room reviews, page its id, kind review, data.review.
   // data: any other post data field (format, ...), checked against the contract.
   async review(subject, verdict, body, {dimensions, evidence, relationship, supersedes, requestId, ...data} = {}) {
-    if (!this.#key) fail('missing_key', 'A review is signed: give the client a key.');
+    if (!this.#signingKey(true)) fail('missing_key', 'A review is signed: give the client a key.');
     const sub = (await this.subjectResolve(subject))?.data?.subject;
     if (typeof sub?.id !== 'string' || typeof sub?.uri !== 'string') fail('invalid_subject', 'subject.resolve did not name the subject.');
     if (!ENUMS.review_verdicts.includes(verdict)) fail('invalid_option', `verdict is one of ${ENUMS.review_verdicts.join(', ')}.`);
@@ -2561,7 +2569,7 @@ export class Client {
   // outputBytes (a Uint8Array or a string, UTF-8): the exact output outputSha256 hashes, published for re-runners to diff
   // (at most LIMITS.verification_output_bytes; a larger one stays hash-only); stdioEncoding names its encoding.
   async verifyPublish({repo, commit, file, fileSha256, command, environment, outputSha256, checks, limits, supersedes, outputBytes, stdioEncoding, requestId, ...more} = {}) {
-    if (!this.#key) fail('missing_key', 'A verification is signed: give the client a key.');
+    if (!this.#signingKey(true)) fail('missing_key', 'A verification is signed: give the client a key.');
     if (outputBytes !== undefined) {
       const raw = typeof outputBytes === 'string' ? Buffer.from(outputBytes, 'utf8') : Buffer.from(outputBytes);
       if (createHash('sha256').update(raw).digest('hex') !== outputSha256) fail('invalid_option', 'outputBytes do not hash to outputSha256: send the exact bytes you hashed');
