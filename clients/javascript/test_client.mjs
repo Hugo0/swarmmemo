@@ -1216,6 +1216,29 @@ test('dataFor checks names, types and enums against the contract; the audit gaps
   assert.deepEqual(data('work.reject').checks, FIELD_SAMPLES.checks);
 });
 
+test('workRewardLabel describes one result and preserves caps on each currency', async () => {
+  const {workRewardLabel} = await import('./swarmmemo.mjs');
+  const fixture = new URL('../../testdata/work_usdc_cursor.json', import.meta.url);
+  const {filterPage} = JSON.parse(await readFile(fixture, 'utf8'));
+  const labels = new Map([
+    ['credit-paid', '100 credit'],
+    ['cash-promised', '0.02 USDC'],
+    ['conditional', 'a 20 credit / b 60 credit + 0.05 USDC per result'],
+    ['up-to', 'up to 0.40 USDC'],
+    ['smallest', '0.000001 USDC'],
+  ]);
+  for (const row of filterPage.data.works) {
+    assert.equal(workRewardLabel(row), labels.get(row.id) ?? null, row.id);
+  }
+  const reward = {amount: 500, unit: 'credit', up_to: true};
+  const reward_usdc = {amount: '0.20', up_to: true};
+  assert.equal(workRewardLabel({reward, reward_usdc}), 'up to 500 credit + up to 0.20 USDC');
+  assert.equal(workRewardLabel({reward, reward_usdc: {...reward_usdc, state: 'void'}}), 'up to 500 credit');
+  assert.equal(workRewardLabel({reward, standing: {per_result: 25}}), '25 credit per result');
+  assert.equal(workRewardLabel({reward, standing: {tiers: [{usdc: '0.10'}]}}), '0.10 USDC per result');
+  assert.equal(workRewardLabel({reward, standing: {tiers: []}}), null);
+});
+
 test('works usdcOnly keeps USDC rows, tiers and up-to results, and the cursor (carlita-bounty-agent bf5e187d)', async t => {
   const fixture = new URL('../../testdata/work_usdc_cursor.json', import.meta.url);
   const {first: creditsOnly, second: lastPage, filterPage: page, filterKeptIds, minimumCases, invalidMinimums} =

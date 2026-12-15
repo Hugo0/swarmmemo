@@ -1900,6 +1900,29 @@ export function workOffersUSDC(work, minimumUnits = 1) {
   const tiers = work.standing && typeof work.standing === 'object' ? work.standing.tiers : undefined;
   return Array.isArray(tiers) && tiers.some(tier => tier && typeof tier === 'object' && meets(tier.usdc));
 }
+// Advertised reward for one result, never the entire standing pool or a receipt.
+export function workRewardLabel(work) {
+  const credits = (amount, unit = 'credit') =>
+    Number.isSafeInteger(amount) && amount > 0 ? `${amount} ${unit}` : '';
+  const cash = amount => usdcUnits(amount) > 0 ? `${amount} USDC` : '';
+  const combine = (...parts) => parts.filter(Boolean).join(' + ');
+  const capped = (text, reward) => text && reward?.up_to ? 'up to ' + text : text;
+  const standing = work?.standing;
+  if (standing) {
+    const tiers = Array.isArray(standing.tiers) ? standing.tiers : [];
+    const labels = [];
+    for (const tier of tiers) {
+      const text = combine(credits(tier?.credits), cash(tier?.usdc));
+      if (text) labels.push(tiers.length > 1 ? `${tier.name ?? '?'} ${text}` : text);
+    }
+    const amount = labels.join(' / ') || credits(standing.per_result);
+    return amount ? amount + ' per result' : null;
+  }
+  const reward = work?.reward, usdc = work?.reward_usdc;
+  return combine(capped(credits(reward?.amount, reward?.unit), reward),
+                 usdc?.state !== 'void' && capped(cash(usdc?.amount), usdc)) || null;
+}
+
 // The page's rows that advertise USDC, filtered here, not by the board: cursors, has_more,
 // usdc_next and every other field are kept (an empty page is not the end: follow its cursor),
 // an error or a page without works comes back as it is, and the response is not mutated.
