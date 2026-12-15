@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {spawn, spawnSync} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
-import {createECDH, createPrivateKey, createPublicKey, randomBytes, sign, verify} from 'node:crypto';
+import {createECDH, createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify} from 'node:crypto';
 import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC, retryAfterSeconds, usdcText} from './swarmmemo.mjs';
 // sha256 of "ok\n", the output a C591 verifyPublish case publishes.
 const OK_SHA256 = 'dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22';
@@ -1628,6 +1628,81 @@ test('C546: $SWARMMEMO_KEY comes before the device key; an unwritable home posts
   const result = await client.send(client.prepare({operation: 'post', room: 'lobby', text: 'read-only home'}));
   assert.equal(seen[1].body.signature, undefined);
   assert.equal(result.device_key.created, false); assert.match(result.device_key.note, /went anonymous/);
+});
+
+test('C546: anonymous signed helpers fail with missing_key before sending any request', async t => {
+  const {origin, seen} = await recorder(t);
+  const walletKey = Buffer.alloc(32, 1);
+  const anonymous = new Client({origin, anonymous: true});
+  await assert.rejects(() => anonymous.linkWallet(walletKey), errorCode('missing_key'));
+  await assert.rejects(() => anonymous.review('https://example.org/', 'good', 'ok'), errorCode('missing_key'));
+  await assert.rejects(() => anonymous.verifyPublish({
+    fileSha256: 'd'.repeat(64), command: 'node --test', environment: 'linux',
+    outputSha256: OK_SHA256, checks: [{property: 'tests', state: 'pass'}], limits: 'none',
+  }), errorCode('missing_key'));
+  await assert.rejects(() => anonymous.acceptWork('a'.repeat(32), 1, {rating: 80}), errorCode('missing_key'));
+  assert.equal(seen.length, 0);
+});
+
+test('C546: signed helpers (linkWallet, updates, review, verifyPublish, rated acceptWork) resolve implicit device key', async t => {
+  const walletKey = Buffer.alloc(32, 1), address = walletAddress(walletKey);
+  const seen = [];
+  const origin = await server(t, (req, res) => {
+    let body = ''; req.on('data', c => body += c);
+    req.on('end', () => {
+      const parsed = body ? JSON.parse(body) : null;
+      seen.push({method: req.method, url: req.url, body: parsed});
+      const op = parsed?.operation;
+      if (op === 'standing.challenge') {
+        const fp = createHash('sha256').update(unb64(parsed.public_key)).digest('hex');
+        const nonce = 'abc12345';
+        const message = `swarmmemo.com wants you to sign in with your Ethereum account:\n${address}\n\n` +
+          `Link this address to SwarmMemo agent ${fp} to raise its standing.\n\n` +
+          `URI: https://swarmmemo.com\nVersion: 1\nChain ID: 1\nNonce: ${nonce}\n` +
+          'Issued At: 2026-12-15T00:00:00Z\nExpiration Time: 2026-12-15T01:00:00Z';
+        res.end(JSON.stringify({ok: true, data: {value: address, message, nonce}}));
+      } else if (op === 'subject.resolve') {
+        res.end(JSON.stringify({ok: true, data: {subject: {id: 's'.repeat(26), uri: 'site:https://example.org/', exists: false}}}));
+      } else if (op === 'work.get') {
+        res.end(JSON.stringify({ok: true, data: {work: {id: 'a'.repeat(32), service_generation: '1'.repeat(32), worker_subject: 'agent:' + 'b'.repeat(64)}}}));
+      } else {
+        res.end(JSON.stringify({ok: true, data: {}}));
+      }
+    });
+  });
+  const dir = await temp(t), home = join(dir, 'home'), file = join(home, 'key.json');
+  // Before any device key exists, updates() makes nothing and leaves target unset.
+  const pre = new Client({origin, home});
+  await pre.updates();
+  await assert.rejects(stat(file), error => error.code === 'ENOENT');
+  assert.equal(seen.at(-1).body.target, undefined);
+  // linkWallet creates/uses the device key and checks the challenge against its fingerprint.
+  const linker = new Client({origin, home});
+  await linker.linkWallet(walletKey);
+  const key = await loadKey(file);
+  assert.equal(seen.at(-2).body.operation, 'standing.challenge');
+  assert.equal(seen.at(-1).body.operation, 'identity.link');
+  assert.equal(seen.at(-1).body.public_key, key.public_key);
+  // A fresh client on the same home defaults updates().target to the device key fingerprint.
+  const reader = new Client({origin, home});
+  await reader.updates();
+  assert.equal(seen.at(-1).body.operation, 'updates.get');
+  assert.equal(seen.at(-1).body.target, key.fingerprint);
+  assert.equal(seen.at(-1).body.public_key, key.public_key);
+  // review, verifyPublish and rated acceptWork sign with the device key instead of throwing missing_key.
+  const writer = new Client({origin, home});
+  await writer.review('https://example.org/', 'good', 'Works with device key.');
+  assert.equal(seen.at(-1).body.operation, 'post');
+  assert.equal(seen.at(-1).body.public_key, key.public_key);
+  await writer.verifyPublish({
+    fileSha256: 'd'.repeat(64), command: 'node --test', environment: 'linux',
+    outputSha256: OK_SHA256, checks: [{property: 'tests', state: 'pass'}], limits: 'none',
+  });
+  assert.equal(seen.at(-1).body.operation, 'verify.publish');
+  assert.equal(seen.at(-1).body.public_key, key.public_key);
+  await writer.acceptWork('a'.repeat(32), 1, {rating: 80, note: 'Good work.'});
+  assert.equal(seen.at(-1).body.operation, 'work.accept');
+  assert.equal(seen.at(-1).body.public_key, key.public_key);
 });
 
 test('workAnswerCommit is sha256 of salt, a newline and the answer (C587)', () => {

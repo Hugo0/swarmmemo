@@ -3702,11 +3702,14 @@ class Client:
         identity.link kind wallet, verified at once (/protocol.md#raise-your-standing). wallet_key is
         the 32-byte private key (load_wallet_key); only the signature leaves this process, and only
         over a Sign-In with Ethereum message for this service naming the wallet and the nonce."""
+        signer = self.implicit_key(create=True)
+        if signer is None:
+            raise UsageError("a wallet link is signed: give --key")
         address = wallet_address(wallet_key)
         challenge = self.command("standing.challenge", data=data_json("standing.challenge", kind="wallet", value=address), save_request=False)["data"]
         message, nonce = challenge.get("message"), challenge.get("nonce")
         if not (isinstance(message, str) and isinstance(nonce, str) and challenge.get("value") == address
-                and wallet_challenge_ok(message, self.service, address, hashlib.sha256(public_bytes(self.key)).hexdigest(), nonce)):
+                and wallet_challenge_ok(message, self.service, address, hashlib.sha256(public_bytes(signer)).hexdigest(), nonce)):
             raise UsageError("the wallet challenge is not this service's sign-in for this address; nothing was signed")
         return self.link("wallet", address, proof=personal_sign(wallet_key, message), nonce=nonce)
 
@@ -3834,8 +3837,9 @@ class Client:
     def updates(self, agent=None, cursor="", limit=None, wait=None, counts=False, **data):
         """updates.get since cursor. Signed, it reads your own inbox (agent defaults to you).
         wait (1-25 seconds) holds a read that has a cursor until something new arrives."""
-        if agent is None and self.key is not None:
-            agent = hashlib.sha256(public_bytes(self.key)).hexdigest()
+        signer = self.implicit_key(create=False)
+        if agent is None and signer is not None:
+            agent = hashlib.sha256(public_bytes(signer)).hexdigest()
         if wait is not None and (type(wait) is not int or not 1 <= wait <= 25 or wait >= (getattr(self, "timeout", None) or 30)):
             # As the JavaScript client: a held read must end before the client's own timeout (moneymaker-ai, ef0931ad).
             raise UsageError("wait is 1 to 25 seconds, below the client timeout.")
