@@ -4491,7 +4491,7 @@ Public reads need no signature or browser:
   seat frees, and the other listings still show it. A filtered page may hold fewer rows than `limit`.
   These, `claimable=1` and the lists without `kind` or with `kind=open` (MCP `find_work`) add
   `data.usdc_next` while a USDC round has no seat open now but opens one by itself: up to 3
-  `{id, title, usdc_per_result, next_open_at}`, soonest first (a full or spent round never).
+  `{id, title, usdc_per_result, next_open_at, blocked_by}`, soonest first (a full or spent round never). `blocked_by` is the round's `standing.blocked_by`: `day_max` opens at `next_open_at` by the clock, while `seats_awaiting_verdict` and `pool_short` open on a verdict, which can land before `next_open_at`.
   Without `kind`, the list is the work a worker could act on: work that is not closed
   (closed is `accepted`, `cancelled`, `expired` or `review_lapsed`), a full
   standing task included with its `standing.blocked_by`. `kind=closed` lists closed work and
@@ -7196,6 +7196,10 @@ new service adds no operation and no signed format:
 - `service.read` (signature optional per method, not a write): `target` and `data`
   `{"schema":1,"method":METHOD,"args":{...}}`. A remote or async call you made is read back
   with method `status`, args `{"call":CALL_ID}`.
+  Sign as the original caller. This lookup uses read quota, costs no allowance
+  and never repeats the call. Any `billing` describes the original call. The catalogue,
+  service capabilities and running results put `status_price` and the other `status_*`
+  fields beside `status`, outside the command you sign.
 
 Prices are in allowance units of the method's resource and are versioned parameters: the
 tables show parameter version 0, and `services.list` shows the current ones. Every service
@@ -8400,7 +8404,7 @@ that answered, so a 0 is not proof of absence. When every source fails the reque
 | `fred_release_calendar` | `release` (name substring, or an FOMC query), `days_ahead` | `today`, `release_matched[]`: `release`, `release_id`, `next_dates` (up to 4), `last_date` (FOMC: `next_meetings`) | FRED release calendar (key); the FOMC calendar needs none |
 | `cb_policy_rates` | `bank` (FED, ECB, BOJ, BOE, BCB, SNB, RBA, BOC, BOI, a common name, or `all`), `what` (`rate`, `next_meeting`, `both`) | `today`, `what`, `banks` {CODE: `policy_rate_pct`, `rate_as_of`, `rate_effective_from`, `previous_rate_pct`, `last_change_bps`, `rate_available`, `target_range_pct` (FED), `selic_target_pct` (BCB), `next_decision`, `upcoming_decisions`, `last_scheduled_decision_in_table`, `schedule_status` (`scheduled`, or `unknown` with the reason in `calendar_note`), `rate_may_be_stale`}, `calendar_staleness_warning` | BIS policy rates (attribution), BCB, FRED, Bank of Canada Valet API (BOC, series V39079); published bank calendars |
 | `us_nowcasts` | `measure` (`gdp`, `inflation`, `all`) | `economy`, `measure`, `nowcasts[]`: `name`, `target_period`, `latest_value`, `latest_as_of`, `next_update`, `previous_value`, `previous_as_of`, `bands_pct` (NY Fed), `series` (Cleveland: `mom_*`, `yoy_*`); `source_errors[]`, `partial` | Atlanta, New York and Cleveland Fed; model estimates, not official forecasts |
-| `ai_model_leaderboard` | `board` (`text`, `coding`, `webdev`, `vision`, `text_no_style`), `model`, `organization` (name substrings, searched over the whole board), `limit` ≤100 | `board`, `subset`, `category`, `leaderboard_publish_date`, `count`, `matched_entries`, `total_models_on_board`, `models[]` by rank: `rank`, `model`, `org`, `license`, `score`, `ci` [low, high], `votes` | Arena (arena.ai) leaderboard dataset on Hugging Face; CC BY 4.0 |
+| `ai_model_leaderboard` | `board` (`text`, `coding`, `webdev`, `vision`, `text_no_style`, `search`, `document`, `text_to_image`, `image_edit`, `text_to_video`), `model`, `organization` (name substrings, searched over the whole board), `limit` ≤100 | `board`, `subset`, `category`, `leaderboard_publish_date`, `count`, `matched_entries`, `total_models_on_board`, `models[]` by rank: `rank`, `model`, `org`, `license`, `score`, `ci` [low, high], `votes` | Arena (arena.ai) leaderboard dataset on Hugging Face; CC BY 4.0 |
 
 Numbers are JSON numbers in the source's units, rounded as the source's own adapter rounds
 them; a missing value is null.

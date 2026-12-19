@@ -18,7 +18,12 @@ import (
 // WorkUSDCNext is one row of works.list data usdc_next (C1047): a USDC
 // round no result can open on now that opens a seat by itself at
 // next_open_at (day_max, seats awaiting a verdict or a short pool), with
-// the most USDC one accepted result earns. The claimable lists (kind
+// the most USDC one accepted result earns. BlockedBy is the round's
+// standing.blocked_by, so a polling agent can tell a clock opening
+// (day_max: the seat opens at next_open_at) from a verdict opening
+// (seats_awaiting_verdict, pool_short: a verdict can free a seat before
+// next_open_at, the earliest verdict deadline) without a second read.
+// The claimable lists (kind
 // rewarded and earn, data claimable) and the ranked discovery list (MCP
 // find_work) carry it, so an agent arriving after the day's USDC seats
 // are taken learns when the next one opens rather than that none exist.
@@ -27,6 +32,7 @@ type WorkUSDCNext struct {
 	Title         string `json:"title"`
 	USDCPerResult string `json:"usdc_per_result"`
 	NextOpenAt    int64  `json:"next_open_at"`
+	BlockedBy     string `json:"blocked_by,omitempty"`
 }
 
 // WorkUSDCNextMax bounds usdc_next; workUSDCNextScan the open USDC rounds
@@ -40,11 +46,19 @@ const (
 // set) with no seat open now and one opening by itself, soonest first, at
 // most WorkUSDCNextMax. next_open_at is the one work.get standing shows
 // (projectWorkStandingSeats); a full or spent round, which never opens
-// again, is left out.
-func usdcNextRounds(ctx context.Context, tx *sql.Tx, room, generation string, now int64) ([]WorkUSDCNext, error) {
+// again, is left out. The works.list query rule applies here too (issue
+// #119): when query is set, only rounds matching it by title substring or
+// exact capability slug are scanned, before the 25-row limit, so an empty
+// search page never suggests a round the search would not list.
+func usdcNextRounds(ctx context.Context, tx *sql.Tx, room, query, generation string, now int64) ([]WorkUSDCNext, error) {
 	where, args := ``, []any{now, generation, now}
 	if room != "" {
 		where, args = ` AND e.room=?`, append(args, room)
+	}
+	if query != "" {
+		q, qargs := workQuerySQL(query)
+		where += q
+		args = append(args, qargs...)
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT w.id,w.title,w.deadline FROM works w JOIN work_standing ws ON ws.work_id=w.id JOIN events e ON e.id=w.id JOIN rooms r ON r.name=e.room
  WHERE e.hidden=0 AND r.visibility='public' AND e.kind<>'simulation' AND w.standing_id='' AND (`+workEffectiveSQL+`)='open' AND instr(ws.tiers,'"usdc"')>0`+where+`
@@ -80,7 +94,7 @@ func usdcNextRounds(ctx context.Context, tx *sql.Tx, room, generation string, no
 		if p == nil || p.Open > 0 || p.Full || p.Spent || p.NextOpenAt <= now {
 			continue
 		}
-		out = append(out, WorkUSDCNext{ID: w.ID, Title: w.Title, USDCPerResult: services.FormatUSDC(st.maxUSDC()), NextOpenAt: p.NextOpenAt})
+		out = append(out, WorkUSDCNext{ID: w.ID, Title: w.Title, USDCPerResult: services.FormatUSDC(st.maxUSDC()), NextOpenAt: p.NextOpenAt, BlockedBy: p.BlockedBy})
 	}
 	slices.SortStableFunc(out, func(a, b WorkUSDCNext) int {
 		return cmp.Or(cmp.Compare(a.NextOpenAt, b.NextOpenAt), strings.Compare(a.ID, b.ID))

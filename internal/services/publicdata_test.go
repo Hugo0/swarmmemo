@@ -1822,6 +1822,21 @@ func TestPublicDataArenaLeaderboard(t *testing.T) {
 	if _, err := v.fetch(t, "ai_model_leaderboard", `{"model":"flaky"}`, now); code(err) != "upstream_failed" {
 		t.Errorf("an error body with 200: %v", err)
 	}
+	// Arena's search, document, image and video boards each read their own subset.
+	for board, subset := range map[string]string{"search": "search_style_control", "document": "document_style_control",
+		"text_to_image": "text_to_image", "image_edit": "image_edit", "text_to_video": "text_to_video", "Video": "text_to_video"} {
+		_, d = v.mustFetch(t, "ai_model_leaderboard", `{"board":"`+board+`"}`, now)
+		eq(t, board+" subset", d["subset"], subset)
+		eq(t, board+" category", d["category"], "overall")
+		urls, _ = v.fakes["datasets-server.huggingface.co"].seen()
+		found := false
+		for _, u := range urls {
+			found = found || strings.Contains(u, "config="+subset+"&")
+		}
+		if !found {
+			t.Errorf("%s: no request for config=%s in %v", board, subset, urls)
+		}
+	}
 }
 
 func TestPublicDataParamValidation(t *testing.T) {

@@ -222,6 +222,11 @@ class OperationTests(unittest.TestCase):
         for bad in ({**row, "next_open_at": "soon"}, {**row, "usdc_per_result": "lots"}, {k: v for k, v in row.items() if k != "id"}):
             with self.subTest(bad=bad), self.assertRaisesRegex(BridgeError, "invalid_response"):
                 op._usdc_next([bad])
+        # blocked_by rides through when well-formed; a bad one is refused.
+        self.assertEqual(op._usdc_next([{**row, "blocked_by": "pool_short"}]), [{**row, "blocked_by": "pool_short"}])
+        for bad in ({**row, "blocked_by": 5}, {**row, "blocked_by": "Pool Short"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(BridgeError, "invalid_response"):
+                op._usdc_next([bad])
         with self.assertRaisesRegex(BridgeError, "invalid_response"):
             op._usdc_next([row] * (op.LIMITS["work_usdc_next_maximum"] + 1))
 

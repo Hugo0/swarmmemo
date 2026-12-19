@@ -601,6 +601,7 @@ func (s *Server) servicesCapabilities(catalog []services.Entry) map[string]any {
 		"network": f.ServiceEnabled("inference") || f.ServiceEnabled("public_data") || f.ServiceEnabled("x402") || f.ServiceEnabled("runs") || f.ServiceEnabled("screen") || f.ServiceEnabled(services.CorroborateID),
 		"entries": s.catalogWithExamples(catalog),
 	}
+	services.AddStatusPolicy(caps)
 	noKey, _ := s.noKey()
 	if services.ToolsEnabled(f.Services) {
 		featured := make([]string, 0, len(services.Featured))

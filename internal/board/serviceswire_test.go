@@ -395,6 +395,16 @@ func TestEchoEveryPath(t *testing.T) {
 		t.Fatalf("async: %+v", async.Data)
 	}
 	id := svcField(t, async.Data, "call", "id").(string)
+	// Keep policy separate so the status command is still copyable.
+	if svcField(t, async.Data, "status", "data", "args", "call") != id ||
+		svcField(t, async.Data, "status_price") != "free" {
+		t.Fatal("running call needs a status command and its read price")
+	}
+	before := svcSpends(t, s, meter)
+	pending := run(t, s, svcRead(owner, "echo", "status", map[string]string{"call": id}))
+	if svcField(t, pending.Data, "call", "state") != "running" || !reflect.DeepEqual(before, svcSpends(t, s, meter)) {
+		t.Fatal("a status read should leave the pending call and its hold alone")
+	}
 	if n, _ := s.WorkServices(testContext); n != 0 {
 		t.Fatal("nothing is due yet")
 	}

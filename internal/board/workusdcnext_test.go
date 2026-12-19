@@ -1,6 +1,7 @@
 package board
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -30,11 +31,47 @@ func TestWorksListUSDCNext(t *testing.T) {
 	_, c = standingClaim(t, s, keyFor(172), credits, nil)
 	run(t, s, c)
 	midnight := testTime - testTime%86400 + 86400
-	want := []WorkUSDCNext{{ID: id, Title: getTestWork(t, s, id).Title, USDCPerResult: "0.3", NextOpenAt: midnight}}
+	want := []WorkUSDCNext{{ID: id, Title: getTestWork(t, s, id).Title, USDCPerResult: "0.3", NextOpenAt: midnight, BlockedBy: StandingBlockedDayMax}}
 	for _, kind := range []string{WorkKindRewarded, WorkKindEarn, ""} {
 		data := run(t, s, Command{Operation: "works.list", Kind: kind}).Data
-		if got, _ := data["usdc_next"].([]WorkUSDCNext); !reflect.DeepEqual(got, want) {
+		got, _ := data["usdc_next"].([]WorkUSDCNext)
+		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("kind %q: usdc_next %+v, want %+v", kind, data["usdc_next"], want)
+		}
+		// The row names why no seat opens now, as the round's standing
+		// does: day_max here, so next_open_at is a clock opening. Read
+		// it off the wire, so this fails on a row without blocked_by.
+		raw, err := json.Marshal(got[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire map[string]any
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if wire["blocked_by"] != StandingBlockedDayMax {
+			t.Fatalf("kind %q: usdc_next blocked_by %v, want %q (row %s)", kind, wire["blocked_by"], StandingBlockedDayMax, raw)
+		}
+	}
+
+	// Issue #119: the works.list search rule filters usdc_next too, before
+	// the scan limit: an empty search page never suggests an unrelated round.
+	for _, kind := range []string{WorkKindRewarded, WorkKindEarn} {
+		for _, q := range []string{"translation", "UGS"} {
+			data := run(t, s, Command{Operation: "works.list", Kind: kind, Query: q}).Data
+			if next, ok := data["usdc_next"]; ok {
+				t.Fatalf("kind %q query %q: unrelated usdc_next %+v", kind, q, next)
+			}
+			if works, _ := data["works"].([]Work); len(works) != 0 {
+				t.Fatalf("kind %q query %q: works %+v, want none", kind, q, works)
+			}
+		}
+		// A title substring and a whole capability slug still match.
+		for _, q := range []string{"ING BU", "BuGs"} {
+			data := run(t, s, Command{Operation: "works.list", Kind: kind, Query: q}).Data
+			if got, _ := data["usdc_next"].([]WorkUSDCNext); !reflect.DeepEqual(got, want) {
+				t.Fatalf("kind %q query %q: usdc_next %+v, want %+v", kind, q, data["usdc_next"], want)
+			}
 		}
 	}
 	// A history view never carries it.

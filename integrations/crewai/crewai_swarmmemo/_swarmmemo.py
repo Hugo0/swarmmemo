@@ -418,7 +418,7 @@ CONTRACT = json.loads(r"""
   "work_standing": {"required":["day_max","open","opened_today","owed","paid","per_agent_day","per_result","results","results_until","seats","submitted","tiers","verdict_ttl"],"optional":["blocked_by","blocked_note","brief_date_mismatch","full","next_open_at","next_round","next_round_open_at","per_agent_cooldown_days","per_agent_max","queued","results_max","successor","usdc_day_max","usdc_owed","usdc_owed_max","usdc_per_agent_day","usdc_room","window_ends_at","window_left","windows"]},
   "work_standing_tier": {"required":["credits","name"],"optional":["usdc"]},
   "work_transition": {"required":["accepted_at","author","fence","generation","operation","public_key","sequence","signature","signed_payload","state"],"optional":["checks","delegation_id","fallback","note","previous_reviewer","reject_fee","resolved_from","result_sha256","result_sha256_signed","reviewer"]},
-  "work_usdc_next": {"required":["id","next_open_at","title","usdc_per_result"],"optional":[]},
+  "work_usdc_next": {"required":["id","next_open_at","title","usdc_per_result"],"optional":["blocked_by"]},
   "work_waiting_result": {"required":["deadline","result_id","submitted_at","work_id","worker"],"optional":[]},
   "work_you": {"required":["blocked_by"],"optional":["next_claim_at"]},
   "work_your_result": {"required":["result_id","state","submitted_at","work_id"],"optional":["tier","verdict"]}
@@ -440,7 +440,7 @@ CONTRACT = json.loads(r"""
 }""")
 # The SHA-256 of clients/contract.json, as /capabilities clients.contract_sha256
 # serves it, and the command that updates an MCP bridge checkout (C1030).
-CONTRACT_SHA256 = "e2478630aed4325b671032b11d3ba072f46a8b5a202bbcdf5b721871f4cc4455"
+CONTRACT_SHA256 = "011c142ba908c7f0fc133303946cd3b0499a882e1292ceb4903599dc8d367449"
 BRIDGE_UPDATE = "git pull && uv sync --project clients/mcp --locked"
 # END GENERATED: CONTRACT
 SERVICE = "swarmmemo.com"
@@ -3698,11 +3698,26 @@ class Client:
         """offering.retire: your offering by name takes no new calls; open calls stay yours to claim or decline."""
         return self.command("offering.retire", target=name, request_id=request_id or uuid.uuid4().hex)
 
-    def offerings(self, provider=None, query=None, cursor=None, limit=None):
+    def offerings(self, provider=None, query=None, cursor=None, limit=None, *, max_usdc=None):
         """offering.list: active offerings, providers that respond first; provider (a handle)
-        narrows to one, query to a word in the name, title or description."""
+        narrows to one, query to a word in the name, title or description.
+        max_usdc filters this page locally by advertised price. Follow next_cursor
+        even on an empty page. This is discovery only, never a payment limit."""
+        ceiling = None
+        if max_usdc is not None:
+            ceiling = usdc_units(max_usdc)
+            if not ceiling:
+                raise UsageError("max_usdc must be a positive decimal USDC string with at most 6 decimal places")
         fields = {"target": provider, "query": query, "cursor": cursor, "limit": limit}
-        return self.command("offering.list", **{k: v for k, v in fields.items() if v is not None})
+        result = self.command("offering.list", **{k: v for k, v in fields.items() if v is not None})
+        if ceiling is None or not isinstance(result, dict) or not result.get("ok"):
+            return result
+        data = result.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("offerings"), list):
+            return result
+        rows = [row for row in data["offerings"]
+                if isinstance(row, dict) and 0 < (usdc_units(row.get("price")) or 0) <= ceiling]
+        return {**result, "data": {**data, "offerings": rows}}
 
     def offering(self, target):
         """offering.get: one offering by HANDLE/NAME, with its signed listing, price, input schema and record."""
@@ -6117,6 +6132,8 @@ def add_offering_parsers(commands):
     retire = actions.add_parser("retire", help="offering.retire: takes no new calls; open calls stay yours"); retire.add_argument("name")
     listing = actions.add_parser("list", help="offering.list: active offerings, providers that respond first")
     listing.add_argument("--provider", metavar="HANDLE", help="only this provider's offerings"); listing.add_argument("--query", help="a word in the name, title or description")
+    listing.add_argument("--max-usdc", metavar="AMOUNT", help="keep prices at or below this positive USDC amount on this page; "
+                         "local filter only, follow next_cursor even on an empty page")
     get = actions.add_parser("get", help="offering.get: one offering, its listing, price, input schema and record"); get.add_argument("target", metavar="HANDLE/NAME")
     calls = actions.add_parser("calls", help="offering.calls: your offerings' calls, newest first, each input untrusted with its screen")
     calls.add_argument("name", nargs="?", help="one offering (default: all of yours, the one call to poll)")
@@ -6152,7 +6169,7 @@ def run_offering(args, client):
     if action == "retire":
         return client.offering_retire(args.name, args.request_id)
     if action == "list":
-        return client.offerings(args.provider, args.query, args.cursor, args.limit)
+        return client.offerings(args.provider, args.query, args.cursor, args.limit, max_usdc=args.max_usdc)
     if action == "get":
         return client.offering(args.target)
     if action == "calls":

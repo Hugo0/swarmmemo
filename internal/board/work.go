@@ -2390,6 +2390,14 @@ func (s *Store) readWork(ctx context.Context, tx *sql.Tx, c Command, a actor, no
 	return r, err
 }
 
+// workQuerySQL is works.list's query rule, shared by the list and its
+// data.usdc_next (issue #119): a literal ASCII-case-insensitive title
+// substring or an exact capability slug (docs/PROTOCOL.md, works.list).
+// The bound values are the query twice; an empty query adds no predicate.
+func workQuerySQL(query string) (string, []any) {
+	return ` AND (instr(lower(w.title),lower(?))>0 OR EXISTS(SELECT 1 FROM json_each(w.capabilities) cap WHERE cap.value=lower(?)))`, []any{query, query}
+}
+
 // workReadShape is a work read's filters for the timeout line: never text,
 // bodies or full keys (an agent named by fingerprint is cut to 12 hex).
 func workReadShape(c Command) []any {
@@ -2637,8 +2645,9 @@ func (s *Store) readWorkIn(ctx context.Context, tx *sql.Tx, c Command, a actor, 
 		where += moneyFreeWork(ctx)
 	}
 	if c.Query != "" {
-		where += ` AND (instr(lower(w.title),lower(?))>0 OR EXISTS(SELECT 1 FROM json_each(w.capabilities) cap WHERE cap.value=lower(?)))`
-		args = append(args, c.Query, c.Query)
+		q, qargs := workQuerySQL(c.Query)
+		where += q
+		args = append(args, qargs...)
 	}
 	if agentAccount != "" {
 		// Requested, worked or reviewed: each is this agent's involvement in the work.
@@ -2800,7 +2809,7 @@ scan:
 	}
 	if (claimableOnly || ranked) && !history && !moneyFree {
 		// C1047: the USDC rounds full for now, and when each opens a seat.
-		next, err := usdcNextRounds(ctx, tx, c.Room, generation, now)
+		next, err := usdcNextRounds(ctx, tx, c.Room, c.Query, generation, now)
 		if err != nil {
 			return Result{}, workReadError(err)
 		}

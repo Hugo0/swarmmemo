@@ -142,8 +142,19 @@ func FindRequest(c Command) (find.Request, error) {
 	if c.Data != "" {
 		var raw map[string]json.RawMessage
 		var d findData
+		shape := `find data is {"schema":1} with any of "type" (a list or comma-separated: ` + strings.Join(find.Types, ", ") + `), "category", "max_price" (USD), "output", "network", "protocol" (` + strings.Join(find.Protocols, " or ") + `), "door" (agent, human or one of ` + strings.Join(find.Doors, ", ") + `), "parse" (auto, rules or off) and "explain", each "any" to clear what the query implies; "language" is read from the query ("agents that speak ...") only.`
 		if json.Unmarshal([]byte(c.Data), &raw) != nil || services.StrictObject([]byte(c.Data), &d) != nil || d.Schema != 1 {
-			return bad(`find data is {"schema":1} with any of "type" (a list or comma-separated: ` + strings.Join(find.Types, ", ") + `), "category", "max_price" (USD), "output", "network", "protocol" (` + strings.Join(find.Protocols, " or ") + `), "door" (agent, human or one of ` + strings.Join(find.Doors, ", ") + `), each "any" to clear what the query implies, "parse" (auto, rules or off) and "explain".`)
+			return bad(shape)
+		}
+		// The data spec names what find takes, not the struct the data
+		// decodes into: findData embeds find.Filters, which also carries
+		// language, and no name the spec leaves out may be dropped in
+		// silence. Refuse every other name, as the other parsers do.
+		for name := range raw {
+			if name == "schema" || dataTakes("find", name) {
+				continue
+			}
+			return bad(shape)
 		}
 		if len(d.Type) > 0 && string(d.Type) != "null" {
 			var list []string

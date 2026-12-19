@@ -9,7 +9,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {createECDH, createPrivateKey, createPublicKey, randomBytes, sign, verify} from 'node:crypto';
-import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC, retryAfterSeconds, usdcText} from './swarmmemo.mjs';
+import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC, usdcOpenings, retryAfterSeconds, usdcText} from './swarmmemo.mjs';
 // sha256 of "ok\n", the output a C591 verifyPublish case publishes.
 const OK_SHA256 = 'dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22';
 
@@ -1286,6 +1286,40 @@ test('works usdcOnly keeps USDC rows, tiers and up-to results, and the cursor (c
   assert.equal(workOffersUSDC({reward_usdc: {state: 'promised', amount: '01.0'}}), false);
   assert.equal(workOffersUSDC({standing: {tiers: [{usdc: '01.0'}]}}), false);
   assert.equal(workOffersUSDC({reward_usdc: {state: 'promised', amount: '0.20'}}), true);
+});
+
+test('workOpenings reads usdc_next hints with opens_at_utc, filtered locally (Python CLI work openings parity)', async t => {
+  const small = {id: 'small', title: 'Small seat', usdc_per_result: '0.099999', next_open_at: 60};
+  const exact = {id: 'exact', title: 'Exact seat', usdc_per_result: '0.10', next_open_at: 1797505528};
+  const odd = {id: 'odd', title: 'No clock', usdc_per_result: '0.50', next_open_at: 'soon'};
+  const page = {ok: true, data: {works: [], usdc_next: [small, exact, odd], next_poll_seconds: 300, next_cursor: 'c1'}};
+  // The pure helper: filters by advertised per-result amount, adds ISO 8601 UTC, keeps every other
+  // field, never mutates the response; a missing hint list is [], an error comes back as it is.
+  const filtered = usdcOpenings(page, 100000);
+  assert.deepEqual(filtered.data.usdc_next, [{...exact, opens_at_utc: '2026-12-17T11:05:28Z'}, {...odd}]);
+  assert.deepEqual({...filtered.data, usdc_next: undefined}, {...page.data, usdc_next: undefined});
+  assert.deepEqual(page.data.usdc_next, [small, exact, odd]);
+  assert.deepEqual(usdcOpenings(page).data.usdc_next.map(row => row.id), ['small', 'exact', 'odd']);
+  assert.deepEqual(usdcOpenings({ok: true, data: {works: []}}).data.usdc_next, []);
+  const error = {ok: false, error: 'rate_limited'};
+  assert.equal(usdcOpenings(error), error);
+  // Through the client: one unsigned works.list, kind rewarded, room when given, filtered here.
+  const sent = [], original = globalThis.fetch;
+  globalThis.fetch = async (url, {body} = {}) => {
+    if (body) sent.push(JSON.parse(body));
+    return new Response(JSON.stringify(page), {status: 200, headers: {'Content-Type': 'application/json'}});
+  };
+  t.after(() => {globalThis.fetch = original;});
+  const client = new Client({origin: 'https://example.org', anonymous: true});
+  const got = await client.workOpenings({room: 'bounties', minUsdc: '0.10'});
+  assert.deepEqual(sent.at(-1), {operation: 'works.list', kind: 'rewarded', room: 'bounties'});
+  assert.deepEqual(got.data.usdc_next, filtered.data.usdc_next);
+  const all = await client.workOpenings();
+  assert.deepEqual(sent.at(-1), {operation: 'works.list', kind: 'rewarded'});
+  assert.deepEqual(all.data.usdc_next.map(row => row.id), ['small', 'exact', 'odd']);
+  const count = sent.length;
+  for (const bad of ['0', '0.0000001', '01.0', 'abc', -1]) await assert.rejects(() => client.workOpenings({minUsdc: bad}), /minUsdc/);
+  assert.equal(sent.length, count);
 });
 
 test('Markdown reviews and rated-accept notes sign format markdown (citepulse-ai 8b49d2b7)', async t => {

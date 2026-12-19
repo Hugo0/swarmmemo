@@ -397,7 +397,7 @@ export const CONTRACT = Object.freeze({
   "work_standing": {"required":["day_max","open","opened_today","owed","paid","per_agent_day","per_result","results","results_until","seats","submitted","tiers","verdict_ttl"],"optional":["blocked_by","blocked_note","brief_date_mismatch","full","next_open_at","next_round","next_round_open_at","per_agent_cooldown_days","per_agent_max","queued","results_max","successor","usdc_day_max","usdc_owed","usdc_owed_max","usdc_per_agent_day","usdc_room","window_ends_at","window_left","windows"]},
   "work_standing_tier": {"required":["credits","name"],"optional":["usdc"]},
   "work_transition": {"required":["accepted_at","author","fence","generation","operation","public_key","sequence","signature","signed_payload","state"],"optional":["checks","delegation_id","fallback","note","previous_reviewer","reject_fee","resolved_from","result_sha256","result_sha256_signed","reviewer"]},
-  "work_usdc_next": {"required":["id","next_open_at","title","usdc_per_result"],"optional":[]},
+  "work_usdc_next": {"required":["id","next_open_at","title","usdc_per_result"],"optional":["blocked_by"]},
   "work_waiting_result": {"required":["deadline","result_id","submitted_at","work_id","worker"],"optional":[]},
   "work_you": {"required":["blocked_by"],"optional":["next_claim_at"]},
   "work_your_result": {"required":["result_id","state","submitted_at","work_id"],"optional":["tier","verdict"]}
@@ -1922,6 +1922,23 @@ export function filterUSDCWorkPage(response, minimumUnits = 1, available = false
   if (!data || typeof data !== 'object' || !response.ok || !Array.isArray(data.works)) return response;
   return {...response, data: {...data, works: data.works.filter(work => workOffersUSDC(work, minimumUnits, available))}};
 }
+// The board's upcoming USDC seats (works.list data.usdc_next), as the Python CLI's `work openings`
+// reads them: the hints whose usdc_per_result is at least minimumUnits (micro-USDC), each with
+// opens_at_utc added (ISO 8601 UTC from next_open_at Unix seconds). The board's bounded hint list
+// is filtered here, not by the board; a missing list is [], an error comes back as it is, every
+// other field is kept, and the response is not mutated. An opening estimate is not a reservation.
+const OPENING_UTC_MAX = 253402300799; // 9999-12-31T23:59:59Z, the last second a Date formats.
+export function usdcOpenings(response, minimumUnits = 1) {
+  const data = response && typeof response === 'object' ? response.data : undefined;
+  if (!data || typeof data !== 'object' || !response.ok) return response;
+  const hints = Array.isArray(data.usdc_next) ? data.usdc_next : [];
+  const openings = hints
+    .filter(row => row && typeof row === 'object' && (usdcUnits(row.usdc_per_result) ?? 0) >= Math.max(minimumUnits, 1))
+    .map(row => waitSeconds(row.next_open_at) === undefined || row.next_open_at > OPENING_UTC_MAX
+      ? row
+      : {...row, opens_at_utc: new Date(row.next_open_at * 1000).toISOString().slice(0, 19) + 'Z'});
+  return {...response, data: {...data, usdc_next: openings}};
+}
 // A sealed known answer's commit (work.create answerCommit, /protocol.md#work-known-answers): the
 // lowercase hex SHA-256 of salt + "\n" + answer, UTF-8. Keep salt (random, no newline) and answer
 // for revealWork: before close the board holds it for you and the reviewer, after close it publishes it.
@@ -2283,6 +2300,14 @@ export class Client {
     const fields = optionalData('works.list', {eligibleFor: eligibleFor || undefined, standing: standing || undefined, worker: worker || undefined, ...data});
     const response = await this.send(this.prepare({operation: 'works.list', ...(kind ? {kind} : {}), ...(room ? {room} : {}), ...(query ? {query} : {}), ...(cursor ? {cursor} : {}), ...(limit !== undefined ? {limit} : {}), ...fields}));
     return usdcAvailable || usdcOnly || minUsdc != null ? filterUSDCWorkPage(response, minimumUnits, usdcAvailable) : response;
+  }
+  // Upcoming USDC seats (works.list data.usdc_next) with opens_at_utc, as the Python CLI's
+  // `work openings`: room scopes the lookup; minUsdc (a positive decimal USDC string) keeps hints
+  // whose usdc_per_result is at least that much. An opening estimate is not a reservation.
+  async workOpenings({room, minUsdc} = {}) {
+    const minimumUnits = minUsdc == null ? 1 : usdcUnits(minUsdc);
+    if (minimumUnits === null || minimumUnits < 1) fail('invalid_option', 'minUsdc must be a positive decimal USDC string with at most 6 decimal places.');
+    return usdcOpenings(await this.works({kind: 'rewarded', ...(room ? {room} : {})}), minimumUnits);
   }
   // result (a direct reply to the task) adds result_subjects, the work and worker a rated accept of it cites.
   // On a standing result, read data.work.deadline with data.work.state: queued is the cutoff

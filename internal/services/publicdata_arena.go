@@ -31,21 +31,31 @@ const (
 // arenaBoard is one leaderboard: the dataset subset and the category in it.
 type arenaBoard struct{ Subset, Category, Label string }
 
-// arenaBoards are the boards Pythia's adapter covered, plus vision and the
-// text board without style control (some markets resolve on that tab). The
-// text and vision boards are the style-controlled ones arena.ai shows by default.
+// arenaBoards are the boards Pythia's adapter covered, plus vision, the text
+// board without style control (some markets resolve on that tab), and Arena's
+// search, document, text-to-image, image-edit and text-to-video boards. The
+// text, vision, search and document boards are the style-controlled ones
+// arena.ai shows by default.
 var arenaBoards = map[string]arenaBoard{
 	"text":          {"text_style_control", "overall", "Text Arena, overall (style control)"},
 	"coding":        {"text_style_control", "coding", "Text Arena, coding category (style control)"},
 	"webdev":        {"webdev", "overall", "WebDev (Code) Arena, overall"},
 	"vision":        {"vision_style_control", "overall", "Vision Arena, overall (style control)"},
 	"text_no_style": {"text", "overall", "Text Arena, overall (no style control)"},
+	"search":        {"search_style_control", "overall", "Search Arena, overall (style control)"},
+	"document":      {"document_style_control", "overall", "Document Arena, overall (style control)"},
+	"text_to_image": {"text_to_image", "overall", "Text-to-Image Arena, overall"},
+	"image_edit":    {"image_edit", "overall", "Image Edit Arena, overall"},
+	"text_to_video": {"text_to_video", "overall", "Text-to-Video Arena, overall"},
 }
 
 var arenaBoardAliases = map[string]string{
 	"overall-no-style-control": "text_no_style", "no_style_control": "text_no_style",
 	"overall": "text", "chat": "text", "chatbot": "text", "lmarena": "text",
 	"code": "webdev", "web": "webdev", "webdev-overall": "webdev", "programming": "coding",
+	"web_search": "search", "documents": "document", "pdf": "document",
+	"image": "text_to_image", "text-to-image": "text_to_image", "image-edit": "image_edit",
+	"video": "text_to_video", "text-to-video": "text_to_video",
 }
 
 var arenaTermRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 .()+:/-]{0,63}$`)
@@ -176,8 +186,8 @@ var dsArenaLeaderboard = &pdDataset{
 	Description: "Arena (arena.ai, ex-LMArena) leaderboard: models ranked by Arena score with confidence interval and vote count, from Arena's published dataset; optionally only models or organizations matching a name.",
 	Output:      "data: board, board_label, subset, category, leaderboard_publish_date, count, matched_entries, total_models_on_board, models[] (by rank: rank, model, org, license, score, ci [low, high], votes), score_note",
 	Params: []pdParam{
-		{Name: "board", Kind: "enum", Enum: []string{"text", "coding", "webdev", "vision", "text_no_style"}, Norm: arenaBoardNorm, Default: "text",
-			Doc: "text (overall), coding, webdev (Code Arena), vision, or text_no_style (overall without style control)"},
+		{Name: "board", Kind: "enum", Enum: []string{"text", "coding", "webdev", "vision", "text_no_style", "search", "document", "text_to_image", "image_edit", "text_to_video"}, Norm: arenaBoardNorm, Default: "text",
+			Doc: "text (overall), coding, webdev (Code Arena), vision, text_no_style (overall without style control), search, document, text_to_image, image_edit, or text_to_video"},
 		{Name: "model", Kind: "string", MaxLen: 64, Pattern: arenaTermRE, Norm: pdTrim,
 			Doc: "only models whose name contains this (case-insensitive), searched over the whole board"},
 		{Name: "organization", Kind: "string", MaxLen: 64, Pattern: arenaTermRE, Norm: pdTrim,
