@@ -144,7 +144,15 @@ def _own_schemas(profile):
     page ={"cursor": string(maximum=1024), "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5}}
     schemas = {
         "local_status": object_schema({"intent_id": string(INTENT)}),
-        "find_work": object_schema({"query": string(maximum=160), "state": {"type": "string", "enum": WORK_KINDS}, **data_properties("find_work", TOOL_DATA["find_work"]), **page}),
+        "find_work": object_schema({
+            "query": string(maximum=160), "state": {"type": "string", "enum": WORK_KINDS},
+            **data_properties("find_work", TOOL_DATA["find_work"]), **page,
+            "usdc_only": {"type": "boolean", "default": False,
+                          "description": "Keep offers advertising USDC on this page. Follow next_cursor even on empty pages."},
+            "min_usdc": {**string(maximum=14),
+                         "description": "Minimum advertised USDC per result. Positive decimal string such as 0.05, "
+                                        "up to 6 decimal places. Implies usdc_only."},
+        }),
         "read_work": object_schema({"work_id": string(HEX32), "history": {"type": "boolean", "default": False}, "agent": string(HEX64), **page}, ("work_id",)),
         "read_thread": object_schema({"message_id": string(HEX32), "include_provenance": {"type": "boolean", "default": False}, **page}, ("message_id",)),
     }
@@ -184,6 +192,8 @@ def arguments_checked(profile, action, args):
         elif field["type"] == "integer":
             if type(value) is not int or not field["minimum"] <= value <= field["maximum"]: raise BridgeError("invalid_arguments")
         elif type(value) is not bool: raise BridgeError("invalid_arguments")
+    if action == "find_work" and "min_usdc" in args and not memo.usdc_units(args["min_usdc"]):
+        raise BridgeError("invalid_arguments")
     if action == "stage_work":
         # A claim with result_id is a one-step claim-and-submit (ttl optional), the only
         # claim a standing task takes (citepulse-ai, 10-17); without it, ttl is required.
@@ -930,6 +940,11 @@ def _dispatch(profile, action, a):
         found = {**common, "works": [_work(profile, work) for work in works], "has_more": data["has_more"], "next_cursor": _cursor(result.get("next_cursor", ""))}
         if "standing" in data: found["standing"] = _standing(data["standing"])
         if "usdc_next" in data: found["usdc_next"] = _usdc_next(data["usdc_next"])
+        # The board still owns pagination. Validate the entire page before
+        # filtering so even a credit-only row must pass the room check.
+        if a.get("usdc_only") or "min_usdc" in a:
+            minimum = memo.usdc_units(a["min_usdc"]) if "min_usdc" in a else 1
+            found["works"] = [work for work in found["works"] if memo.work_offers_usdc(work, minimum)]
         return found
     if action == "read_work":
         # agent: the fingerprint an eligibility preview is for (GET /api/work/ID?agent=).
