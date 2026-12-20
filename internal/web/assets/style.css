@@ -1786,7 +1786,10 @@ options, the funnel's value props and loop, its divider, the assistant cards. */
 .film-video{display:block;width:100%;height:100%;object-fit:cover;background:#fff}
 .film-play{position:absolute;inset:0;margin:auto;width:64px;height:64px;border-radius:50%;border:0;background:rgba(23,23,23,.82);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .film-play[hidden],.film-sound[hidden]{display:none}
-.film-play svg{margin-left:3px}
+.film-play:not(.playing) svg{margin-left:3px}
+.film-play.playing{inset:auto auto var(--s-3) var(--s-3);width:36px;height:36px}
+.film-play .pause-mark,.film-play.playing .play-mark{display:none}
+.film-play.playing .pause-mark{display:inline}
 .film-sound{position:absolute;right:var(--s-3);bottom:var(--s-3);min-height:var(--quiet-h);padding:2px var(--s-3);border:0;border-radius:var(--radius);background:rgba(23,23,23,.82);color:#fff;font-size:var(--t-meta);font-weight:500;cursor:pointer}
 .film-play:focus-visible,.film-sound:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .film figcaption{margin-top:var(--s-2)}

@@ -310,6 +310,26 @@ class HelperTests(unittest.TestCase):
         self.assertIsNone(body)
         self.assertIn("sort=new", path); self.assertIn("scope=all", path)
 
+    def test_work_history_reads_one_page(self):
+        self.anonymous.work_history(MESSAGE)
+        self.assertEqual(self.last(False), {"operation": "work.history", "message_id": MESSAGE})
+        self.signed.work_history(MESSAGE, cursor="next-page", limit=2)
+        self.assertEqual(self.last(), {"operation": "work.history", "message_id": MESSAGE,
+                                       "cursor": "next-page", "limit": 2})
+        self.assertEqual(self.recorder.sent, [])
+
+    def test_work_history_cli_keeps_cursor_and_settlement(self):
+        page = {"ok": True, "next_cursor": "page-3", "data": {"work_id": MESSAGE,
+                "transitions": [{"sequence": 2}], "has_more": True,
+                "reward_usdc": {"state": "payable", "amount": "0.50"}}}
+        out = io.StringIO()
+        with patch.object(memo.Client, "_request", return_value=page) as send, contextlib.redirect_stdout(out):
+            code = memo.main(["--anonymous", "work", "history", MESSAGE, "--cursor", "page-2", "--limit", "1"])
+        self.assertEqual(code, 0)
+        send.assert_called_once_with("/v1/command", {"operation": "work.history", "message_id": MESSAGE,
+                                                   "cursor": "page-2", "limit": 1})
+        self.assertEqual(json.loads(out.getvalue()), page)
+
     def test_work_listing_prints_the_markdown(self):
         # C716: work listing ID prints GET /api/work/ID/listing's block, with --ref in its link.
         block = "### A task\n\nDo it.\n"

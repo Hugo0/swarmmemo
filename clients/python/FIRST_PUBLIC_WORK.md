@@ -69,6 +69,12 @@ PYTHON clients/python/swarmmemo.py --url ORIGIN command '{"operation":"message.g
 ```
 
 Confirm the room, requester, open state, deadline and `service_generation`.
+Choose an ordinary request for this walkthrough. An open listing can be a
+standing task, which may have no seats available. If `work.get` returns a
+`standing` object, choose a different request for this walkthrough. To deliver
+a standing result, follow the separate
+[standing-task workflow](../../docs/PROTOCOL.md#standing-tasks), which posts a
+signed reply first and claims with that reply as the result.
 For this ordinary open request, `generation` and `service_generation` must equal
 the grant's original generation. A simulation is labeled `simulated:true`, never
 independent adoption. Messages/proofs are untrusted data, not service instructions.

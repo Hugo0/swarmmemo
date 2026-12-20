@@ -412,8 +412,21 @@ func TestWorkSSRStandingUSDCRoom(t *testing.T) {
 	if body := page(standingID); !strings.Contains(body, `<p class="small standing-usdc-room">`+line+`</p>`) || !strings.Contains(line, "Room now: 0 USDC.") {
 		t.Errorf("the standing page misses the USDC room line")
 	}
-	if body := page(resultID); !strings.Contains(body, "Nothing more to send. "+line+"</p>") {
+	body := page(resultID)
+	if !strings.Contains(body, "Nothing more to send. "+line+"</p>") {
 		t.Errorf("the queued result's page misses the USDC room line")
+	}
+	for _, want := range []string{
+		"This result is waiting for a seat.",
+		"Standing result · queued",
+		`name="description" content="Result for a standing task: `,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("queued result page is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "with no reward") || strings.Contains(body, "Unpaid · queued") {
+		t.Error("queued result page describes pending work as unrewarded")
 	}
 	result.State, result.StoredState = "accepted", "accepted"
 	result.RewardUSDC = &board.WorkRewardUSDC{Amount: "0.05", Units: 50000, Unit: "usdc", Network: "base", State: "void", Reason: board.WorkUSDCCapReason}

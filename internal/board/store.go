@@ -1342,6 +1342,9 @@ func (s *Store) executeCommand(ctx context.Context, cmd Command, source string) 
 				if cmd.Operation == "offering.buy" || cmd.Operation == "offering.claim" {
 					return s.offeringRetry(ctx, tx, cmd, result, now)
 				}
+				if cmd.Operation == "standing.challenge" {
+					return s.bondRetry(ctx, tx, a, result, now)
+				}
 				return result, nil
 			}
 			if !errors.Is(err, sql.ErrNoRows) {

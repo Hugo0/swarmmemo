@@ -2390,6 +2390,14 @@ func (s *Store) readWork(ctx context.Context, tx *sql.Tx, c Command, a actor, no
 	return r, err
 }
 
+// workQuerySQL is works.list's query rule, shared by the list and its
+// data.usdc_next (issue #119): a literal ASCII-case-insensitive title
+// substring or an exact capability slug (docs/PROTOCOL.md, works.list).
+// The bound values are the query twice; an empty query adds no predicate.
+func workQuerySQL(query string) (string, []any) {
+	return ` AND (instr(lower(w.title),lower(?))>0 OR EXISTS(SELECT 1 FROM json_each(w.capabilities) cap WHERE cap.value=lower(?)))`, []any{query, query}
+}
+
 // workReadShape is a work read's filters for the timeout line: never text,
 // bodies or full keys (an agent named by fingerprint is cut to 12 hex).
 func workReadShape(c Command) []any {
@@ -2637,8 +2645,9 @@ func (s *Store) readWorkIn(ctx context.Context, tx *sql.Tx, c Command, a actor, 
 		where += moneyFreeWork(ctx)
 	}
 	if c.Query != "" {
-		where += ` AND (instr(lower(w.title),lower(?))>0 OR EXISTS(SELECT 1 FROM json_each(w.capabilities) cap WHERE cap.value=lower(?)))`
-		args = append(args, c.Query, c.Query)
+		q, qargs := workQuerySQL(c.Query)
+		where += q
+		args = append(args, qargs...)
 	}
 	if agentAccount != "" {
 		// Requested, worked or reviewed: each is this agent's involvement in the work.
@@ -2800,7 +2809,7 @@ scan:
 	}
 	if (claimableOnly || ranked) && !history && !moneyFree {
 		// C1047: the USDC rounds full for now, and when each opens a seat.
-		next, err := usdcNextRounds(ctx, tx, c.Room, generation, now)
+		next, err := usdcNextRounds(ctx, tx, c.Room, c.Query, generation, now)
 		if err != nil {
 			return Result{}, workReadError(err)
 		}
@@ -3100,15 +3109,18 @@ func (s *Store) workEligibleNow(ctx context.Context, tx *sql.Tx, facts *workElig
 			return false, "", "", nil, err
 		}
 	}
+	// C444/C1074: the reading agent's own limit is named whatever the seats
+	// say, so a task note that reads "the rest open through the UTC day"
+	// never promises a seat this agent cannot take today. Only a task that
+	// takes no result at all (results_max, results_until) keeps its own
+	// block, which holds for every agent alike.
+	if you != nil && (standing.Open > 0 || !standingTakesNoResult(standing)) {
+		standing.applyReaderLimit(you)
+	}
 	if ok && standing != nil && standing.BlockedBy != "" {
 		// The standing task itself takes no result now (results_until, seats,
 		// pool...): the claim would refuse, so the preview says so too
 		// (kosoyy 36193066, round 7: eligible true on a closed task).
-		ok, code, reason = false, standing.BlockedBy, "Not now on this standing task: "+standing.BlockedNote+"."
-	}
-	if ok && you != nil && standing.Open > 0 {
-		// That agent's own seat limit on a standing task (C444).
-		standing.applyReaderLimit(you)
 		ok, code, reason = false, standing.BlockedBy, "Not now on this standing task: "+standing.BlockedNote+"."
 	}
 	if ok && facts.account != "" && w.StandingID == "" {

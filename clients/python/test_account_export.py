@@ -6,6 +6,16 @@ import swarmmemo as memo
 
 
 class AccountExportTests(unittest.TestCase):
+    def test_invalid_page_budget_is_rejected_before_reading(self):
+        client = memo.Client.__new__(memo.Client)
+        for reader in (client.export_account_all, client.tool_history_all):
+            for budget in (0, -1, False, True, 1.5):
+                with self.subTest(reader=reader.__name__, budget=budget):
+                    with patch.object(client, "command") as request:
+                        with self.assertRaisesRegex(memo.UsageError, "max_pages"):
+                            reader(max_pages=budget)
+                        request.assert_not_called()
+
     def test_pages_merge_into_one_bundle(self):
         pages = [
             {"data": {"schema": 1, "posts": [{"id": "a"}], "moderation": {}, "account_refs": {"keys": []}, "has_more": True, "next_cursor": "c1"}},

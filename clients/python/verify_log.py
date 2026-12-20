@@ -45,6 +45,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -149,7 +150,14 @@ def _canonical(s, what: str, url: bool) -> bytes:
     raw = None
     if isinstance(s, str) and s.isascii():
         try:
-            raw = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)) if url else base64.b64decode(s, validate=True)
+            if url:
+                # Reject '+' and '/' here rather than let urlsafe_b64decode
+                # discard them: Python deprecates that lenient decode, and a
+                # non-canonical value is refused however the decoder changes.
+                raw = (base64.b64decode(s.replace("-", "+").replace("_", "/") + "=" * (-len(s) % 4), validate=True)
+                       if re.fullmatch(r"[A-Za-z0-9_-]*", s) else None)
+            else:
+                raw = base64.b64decode(s, validate=True)
         except ValueError:
             raw = None
     if raw is None or (base64.urlsafe_b64encode(raw).rstrip(b"=") if url else base64.b64encode(raw)).decode() != s:

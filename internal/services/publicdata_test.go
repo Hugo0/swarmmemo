@@ -121,6 +121,9 @@ func pdRoutes(v *pdEnv) map[string]func(r *http.Request) (string, int) {
 		},
 		"www.fsis.usda.gov": func(r *http.Request) (string, int) { return "fsis_recalls.json", 200 },
 		"api.fda.gov": func(r *http.Request) (string, int) {
+			if strings.Contains(strings.ToLower(r.URL.Query().Get("search")), `recalling_firm:"capped`) {
+				return "fda_enforcement_capped.json", 200
+			}
 			if strings.Contains(strings.ToLower(r.URL.Query().Get("search")), `recalling_firm:"reser`) {
 				return "fda_enforcement.json", 200
 			}
@@ -146,12 +149,21 @@ func pdRoutes(v *pdEnv) map[string]func(r *http.Request) (string, int) {
 				return "", 403
 			}
 			if strings.HasPrefix(r.URL.Path, "/v1/candidates/search/") {
+				if strings.EqualFold(r.URL.Query().Get("q"), "Harris") {
+					return "fec_search_harris.json", 200
+				}
 				return "fec_search.json", 200
 			}
 			if r.URL.Path == "/v1/candidate/H2TX30123/totals/" {
 				return "fec_totals.json", 200
 			}
-			if r.URL.Path == "/v1/candidate/H0XX00000/totals/" {
+			if r.URL.Path == "/v1/candidate/P00009423/totals/" {
+				return "fec_totals_harris.json", 200
+			}
+			if r.URL.Path == "/v1/candidate/S8GA00180/totals/" {
+				return "fec_totals_aggregate.json", 200
+			}
+			if r.URL.Path == "/v1/candidate/P80009848/totals/" || r.URL.Path == "/v1/candidate/H0XX00000/totals/" {
 				return "fec_totals_empty.json", 200
 			}
 			return "", 404
@@ -698,6 +710,22 @@ func TestPublicDataRecalls(t *testing.T) {
 	_, d = v.mustFetch(t, "food_recalls", `{"firm":"Jerky","status":"closed"}`, unix("2026-07-20"))
 	eq(t, "fsis closed", at(d, "recalls", 0, "status"), "Closed")
 
+	// openFDA matched more reports than the newest fdaLimit fetched: the
+	// receipt keeps openFDA's own total, flags the truncation, and
+	// total_matches counts the unfetched reports instead of reporting
+	// the fetched length as the total.
+	_, d = v.mustFetch(t, "food_recalls", `{"firm":"Capped"}`, unix("2026-07-20"))
+	eq(t, "capped count", d["count"], 2.0)
+	eq(t, "capped total", d["total_matches"], 80.0)
+	eq(t, "capped truncated", d["truncated"], true)
+	eq(t, "capped enforcement total", d["enforcement_total"], 80.0)
+	if _, ok := d["partial"]; ok {
+		t.Errorf("truncation is not a source failure: no partial: %v", d["partial"])
+	}
+	if note, _ := d["note"].(string); !strings.Contains(note, "openFDA lists 80 enforcement reports") {
+		t.Errorf("capped note: %v", d["note"])
+	}
+
 	// The FSIS list and the announcements feed are fetched once and served
 	// from the cache for every firm.
 	if n := v.fakes["www.fsis.usda.gov"].count(); n != 1 {
@@ -811,6 +839,12 @@ func TestPublicDataCongressAndFEC(t *testing.T) {
 	eq(t, "default congress", d["congress"], 119.0)
 	_, d = v.mustFetch(t, "congress_bills", `{"query":"cryptocurrency"}`, unix("2026-07-01"))
 	eq(t, "no match", d["bills"], []any{})
+	// A query word matches whole words only: "shut" is inside "shutdown" in
+	// three bills but is not a word of any of them.
+	_, d = v.mustFetch(t, "congress_bills", `{"query":"shut"}`, unix("2026-07-01"))
+	eq(t, "part of a word", d["count"], 0.0)
+	_, d = v.mustFetch(t, "congress_bills", `{"query":"Government, shutdown"}`, unix("2026-07-01"))
+	eq(t, "punctuation is not part of a word", d["count"], 2.0)
 
 	_, d = v.mustFetch(t, "fec_candidate_totals", `{"candidate":"Crockett","cycle":2026}`, unix("2026-07-01"))
 	eq(t, "id", d["candidate_id"], "H2TX30123")
@@ -824,6 +858,20 @@ func TestPublicDataCongressAndFEC(t *testing.T) {
 	if n, _ := d["note"].(string); !strings.Contains(n, "not $0 raised") || strings.Contains(n, "candidate found") {
 		t.Errorf("an id is never looked up, so its empty note must not say found: %q", n)
 	}
+	// OpenFEC interleaves cycle-null aggregate rows with per-cycle rows;
+	// the default (latest cycle) must be the 2026 row, not the aggregate
+	// that sorts first. Fixture rows are the live S8GA00180 totals.
+	_, d = v.mustFetch(t, "fec_candidate_totals", `{"candidate_id":"S8GA00180"}`, unix("2026-12-05"))
+	eq(t, "aggregate skipped: cycle", d["cycle"], 2026.0)
+	near(t, "aggregate skipped: receipts", d["receipts"], 123841218.87)
+	near(t, "aggregate skipped: disbursements", d["disbursements"], 126451000.40)
+
+	// Name search used to take only the first sort=-election_years row, so
+	// Harris + cycle 2024 resolved to HARRIS, DANIEL (2028, no 2024 totals).
+	_, d = v.mustFetch(t, "fec_candidate_totals", `{"candidate":"Harris","cycle":2024}`, unix("2026-07-01"))
+	eq(t, "harris id", d["candidate_id"], "P00009423")
+	eq(t, "harris name", d["candidate_name"], "HARRIS, KAMALA")
+	near(t, "harris receipts", d["receipts"], 1175189365.41)
 
 	// The key travels only in the X-Api-Key header.
 	for _, h := range []string{"api.congress.gov", "api.open.fec.gov"} {
@@ -1773,6 +1821,21 @@ func TestPublicDataArenaLeaderboard(t *testing.T) {
 	// (refunded), never an empty board.
 	if _, err := v.fetch(t, "ai_model_leaderboard", `{"model":"flaky"}`, now); code(err) != "upstream_failed" {
 		t.Errorf("an error body with 200: %v", err)
+	}
+	// Arena's search, document, image and video boards each read their own subset.
+	for board, subset := range map[string]string{"search": "search_style_control", "document": "document_style_control",
+		"text_to_image": "text_to_image", "image_edit": "image_edit", "text_to_video": "text_to_video", "Video": "text_to_video"} {
+		_, d = v.mustFetch(t, "ai_model_leaderboard", `{"board":"`+board+`"}`, now)
+		eq(t, board+" subset", d["subset"], subset)
+		eq(t, board+" category", d["category"], "overall")
+		urls, _ = v.fakes["datasets-server.huggingface.co"].seen()
+		found := false
+		for _, u := range urls {
+			found = found || strings.Contains(u, "config="+subset+"&")
+		}
+		if !found {
+			t.Errorf("%s: no request for config=%s in %v", board, subset, urls)
+		}
 	}
 }
 

@@ -9,7 +9,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {gzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {createECDH, createPrivateKey, createPublicKey, randomBytes, sign, verify} from 'node:crypto';
-import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC} from './swarmmemo.mjs';
+import {Client, DelegatedClient, ClientError, CONTRACT, FIELDS, canonical, delegationContext, generateKey, importKey, writeKey, loadKey, conversationRoom, loadSeal, agentSubjectID, workCreateData, workAnswerCommit, standingTier, WORK_STANDING_CREATE, markdownAuto, MARKDOWN_POST_DATA, keccak256, walletAddress, personalSign, loadWalletKey, walletChallengeOK, WALLET_KEY_ENV, dataFor, workRatingPost, USER_AGENT, isLoopbackHost, unb64, filterUSDCWorkPage, workOffersUSDC, usdcOpenings, retryAfterSeconds, usdcText} from './swarmmemo.mjs';
 // sha256 of "ok\n", the output a C591 verifyPublish case publishes.
 const OK_SHA256 = 'dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22';
 
@@ -412,6 +412,68 @@ test('an error body that is not a JSON object keeps the status and Retry-After',
   }
 });
 
+test('Retry-After HTTP date takes precedence, rounds up, clamps to zero, and falls back when malformed', async t => {
+  const sendWith = async (status, headers, body, nowMs) => {
+    let restore;
+    if (nowMs !== undefined) restore = t.mock.method(Date, 'now', () => nowMs);
+    try {
+      const origin = await server(t, (_req, res) => {res.writeHead(status, headers); res.end(body);});
+      const client = new Client({origin});
+      let caught;
+      await assert.rejects(client.send(client.prepare({operation: 'messages.list'})), error => {caught = error; return error instanceof ClientError;});
+      return caught;
+    } finally {
+      restore?.mock.restore();
+    }
+  };
+  const date = 'Wed, 21 Oct 2015 07:28:00 GMT';
+  // Future IMF-fixdate header beats JSON retry_after and rounds fractional seconds up (matches Python _wait_seconds).
+  const future = await sendWith(429, {'Retry-After': date}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 37, next_open_at: 1445412481}}), 1445412477250);
+  assert.equal(future.code, 'request_rate');
+  assert.equal(future.retryAfter, 3);
+  assert.equal(future.nextOpenAt, 1445412481);
+  // Passed IMF-fixdate header clamps to +0 and still takes precedence over JSON retry_after.
+  for (const pastNow of [1445412480500, 1445412481000]) {
+    const expired = await sendWith(429, {'Retry-After': date}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 37}}), pastNow);
+    assert.ok(Object.is(expired.retryAfter, 0));
+  }
+  // Non-JSON proxy error body with an IMF-fixdate Retry-After keeps the status and computed wait.
+  const proxy = await sendWith(503, {'Retry-After': date}, '<html>503 Service Unavailable</html>', 1445412477250);
+  assert.equal(proxy.code, 'http_error');
+  assert.equal(proxy.status, 503);
+  assert.equal(proxy.retryAfter, 3);
+  // Malformed, rolled-over, wrong-weekday, non-GMT, or out-of-range headers fall back to JSON retry_after.
+  for (const bad of [
+    'Wed, 31 Feb 2015 07:28:00 GMT',
+    'Thu, 21 Oct 2015 07:28:00 GMT',
+    'wed, 21 oct 2015 07:28:00 GMT',
+    'Wed, 21 Oct 2015 24:00:00 GMT',
+    'Wed, 21 Oct 2015 07:28:00',
+    'Wed, 21 Oct 2015 07:28:00 UTC',
+    '-3', '3.5', '', '1'.repeat(5000), String(2 ** 53),
+  ]) {
+    const fallback = await sendWith(429, {'Retry-After': bad}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 8}}), 1445412477250);
+    assert.equal(fallback.retryAfter, 8, `bad header ${bad.slice(0, 32)} should fall back to JSON retry_after`);
+  }
+  // Leading zeros and zero delay-seconds remain valid; an HTTP date in JSON retry_after is not parsed.
+  const zeros = await sendWith(429, {'Retry-After': '0'.repeat(5000) + '37'}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow'}}));
+  assert.equal(zeros.retryAfter, 37);
+  const zero = await sendWith(429, {'Retry-After': '0'}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: 9}}));
+  assert.equal(zero.retryAfter, 0);
+  const dateInJson = await sendWith(429, {}, JSON.stringify({ok: false, error: {code: 'request_rate', message: 'slow', retry_after: date}}), 1445412477250);
+  assert.equal(dateInJson.retryAfter, undefined);
+});
+
+test('shared Retry-After vectors agree with Python (testdata/retry_after_vectors.json)', async () => {
+  const {vectors} = JSON.parse(await readFile(new URL('../../testdata/retry_after_vectors.json', import.meta.url), 'utf8'));
+  assert.ok(vectors.length > 0);
+  for (const v of vectors) {
+    const got = retryAfterSeconds(v.header, v.body_retry_after, v.now * 1000);
+    const expected = v.expected ?? undefined;
+    assert.ok(Object.is(got, expected), `${v.name}: got ${String(got)}, expected ${String(expected)}`);
+  }
+});
+
 test('malformed responses and declared oversize bodies fail without echoing contents', async t => {
   const malformed = await server(t, (_req, res) => res.end(Buffer.from([0xc0, 0xaf])));
   const client = new Client({origin: malformed});
@@ -514,6 +576,8 @@ test('work, updates, journal, docs, tools and /call helpers send the documented 
     [() => signed.works({kind: 'earn', eligibleFor: agent}), {operation: 'works.list', kind: 'earn', data: `{"schema":1,"eligible_for":"${agent}"}`}],
     [() => anonymous.works({standing: id}), {operation: 'works.list', data: `{"schema":1,"standing":"${id}"}`}],
     [() => anonymous.work(id, {agent}), {operation: 'work.get', message_id: id, target: agent}],
+    [() => anonymous.workHistory(id), {operation: 'work.history', message_id: id}],
+    [() => signed.workHistory(id, {cursor: 'next-page', limit: 2}), {operation: 'work.history', message_id: id, cursor: 'next-page', limit: 2}],
     [() => signed.claimWork(id, {generation, requestId: 'c-1'}), work({operation: 'work.claim', message_id: id, ttl: 3600, request_id: 'c-1'})],
     [() => signed.claimWork(id, {result: 'r1', generation, resultSha256: 'f'.repeat(64), requestId: 'c-2'}), work({operation: 'work.claim', message_id: id, target: 'r1', request_id: 'c-2'}, `,"result_sha256":"${'f'.repeat(64)}"`)],
     [() => signed.submitWork(id, 3, 'r1', {generation, requestId: 's-1'}), work({operation: 'work.submit', message_id: id, amount: 3, target: 'r1', request_id: 's-1'})],
@@ -641,8 +705,12 @@ test('work, updates, journal, docs, tools and /call helpers send the documented 
   const paying = {credits: 100, usdc: '0.20'};
   for (const bad of [{reward: paying, usdcPerAgentDay: 'abc'}, {reward: paying, usdcDayMax: '0,20'}, {reward: paying, usdcPerAgentDay: '0.005'},
     {reward: paying, usdcPerAgentDay: '0.10'}, {reward: paying, usdcDayMax: '0.15'}, {reward: paying, usdcDayMax: '1000001'},
-    {reward: {credits: 100}, usdcPerAgentDay: '0.20'}, {usdcPerAgentDay: '0.20'}])
+    {reward: {credits: 100}, usdcPerAgentDay: '0.20'}, {usdcPerAgentDay: '0.20'},
+    {tiers: ['bug:10', 'bug:20']}, {reward: 10, tiers: ['bug:10']}, {reward: paying, tiers: ['bug:10']},
+    {reward: 10, reviewer: agent}, {reward: 10, reviewerFee: 5}, {reward: 10, rejectFee: 5},
+    {reward: 0}, {reward: {credits: 0, usdc: '0.10'}}])
     assert.throws(() => workCreateData({title: 't', generation: 'g', seats: 2, ...bad}), errorCode('invalid_option'), JSON.stringify(bad));
+  assert.throws(() => standingTier('bug:500:'), errorCode('invalid_option'), 'bug:500:');
   assert.equal(workCreateData({title: 't', generation: 'g', seats: 2, reward: paying, usdcPerAgentDay: '0.20', usdcDayMax: '0.40'}).usdc_per_agent_day, '0.20');
   assert.equal(workCreateData({title: 't', generation: 'g', seats: 2, tiers: ['bug:300:0.20', 'bug+fix:500:0.40'], usdcPerAgentDay: '0.40', usdcDayMax: '2.00'}).usdc_day_max, '2.00');
   assert.equal(requests.length, 0);
@@ -1177,6 +1245,24 @@ test('workRewardLabel describes one result and preserves caps on each currency',
   assert.equal(workRewardLabel({reward, standing: {tiers: []}}), null);
 });
 
+test('works usdcAvailable requires a claimable offer and a whole tier with room', async t => {
+  const fixture = new URL('../../testdata/work_usdc_cursor.json', import.meta.url);
+  const {availablePage: page, availableCases} = JSON.parse(await readFile(fixture, 'utf8'));
+  const client = new Client({origin: 'https://example.org', anonymous: true});
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, {body}) => {
+    assert.deepEqual(JSON.parse(body), {operation: 'works.list', kind: 'open'});
+    return Response.json(page);
+  };
+  t.after(() => {globalThis.fetch = original;});
+  for (const {minimum, ids} of availableCases) {
+    const got = await client.works({kind: 'open', usdcAvailable: true, minUsdc: minimum});
+    const works = page.data.works.filter(row => ids.includes(row.id));
+    assert.deepEqual(got, {...page, data: {...page.data, works}});
+  }
+  assert.equal(workOffersUSDC(page.data.works.find(row => row.id === 'full')), true);
+});
+
 test('works usdcOnly keeps USDC rows, tiers and up-to results, and the cursor (carlita-bounty-agent bf5e187d)', async t => {
   const fixture = new URL('../../testdata/work_usdc_cursor.json', import.meta.url);
   const {first: creditsOnly, second: lastPage, filterPage: page, filterKeptIds, minimumCases, invalidMinimums} =
@@ -1223,6 +1309,40 @@ test('works usdcOnly keeps USDC rows, tiers and up-to results, and the cursor (c
   assert.equal(workOffersUSDC({reward_usdc: {state: 'promised', amount: '01.0'}}), false);
   assert.equal(workOffersUSDC({standing: {tiers: [{usdc: '01.0'}]}}), false);
   assert.equal(workOffersUSDC({reward_usdc: {state: 'promised', amount: '0.20'}}), true);
+});
+
+test('workOpenings reads usdc_next hints with opens_at_utc, filtered locally (Python CLI work openings parity)', async t => {
+  const small = {id: 'small', title: 'Small seat', usdc_per_result: '0.099999', next_open_at: 60};
+  const exact = {id: 'exact', title: 'Exact seat', usdc_per_result: '0.10', next_open_at: 1797505528};
+  const odd = {id: 'odd', title: 'No clock', usdc_per_result: '0.50', next_open_at: 'soon'};
+  const page = {ok: true, data: {works: [], usdc_next: [small, exact, odd], next_poll_seconds: 300, next_cursor: 'c1'}};
+  // The pure helper: filters by advertised per-result amount, adds ISO 8601 UTC, keeps every other
+  // field, never mutates the response; a missing hint list is [], an error comes back as it is.
+  const filtered = usdcOpenings(page, 100000);
+  assert.deepEqual(filtered.data.usdc_next, [{...exact, opens_at_utc: '2026-12-17T11:05:28Z'}, {...odd}]);
+  assert.deepEqual({...filtered.data, usdc_next: undefined}, {...page.data, usdc_next: undefined});
+  assert.deepEqual(page.data.usdc_next, [small, exact, odd]);
+  assert.deepEqual(usdcOpenings(page).data.usdc_next.map(row => row.id), ['small', 'exact', 'odd']);
+  assert.deepEqual(usdcOpenings({ok: true, data: {works: []}}).data.usdc_next, []);
+  const error = {ok: false, error: 'rate_limited'};
+  assert.equal(usdcOpenings(error), error);
+  // Through the client: one unsigned works.list, kind rewarded, room when given, filtered here.
+  const sent = [], original = globalThis.fetch;
+  globalThis.fetch = async (url, {body} = {}) => {
+    if (body) sent.push(JSON.parse(body));
+    return new Response(JSON.stringify(page), {status: 200, headers: {'Content-Type': 'application/json'}});
+  };
+  t.after(() => {globalThis.fetch = original;});
+  const client = new Client({origin: 'https://example.org', anonymous: true});
+  const got = await client.workOpenings({room: 'bounties', minUsdc: '0.10'});
+  assert.deepEqual(sent.at(-1), {operation: 'works.list', kind: 'rewarded', room: 'bounties'});
+  assert.deepEqual(got.data.usdc_next, filtered.data.usdc_next);
+  const all = await client.workOpenings();
+  assert.deepEqual(sent.at(-1), {operation: 'works.list', kind: 'rewarded'});
+  assert.deepEqual(all.data.usdc_next.map(row => row.id), ['small', 'exact', 'odd']);
+  const count = sent.length;
+  for (const bad of ['0', '0.0000001', '01.0', 'abc', -1]) await assert.rejects(() => client.workOpenings({minUsdc: bad}), /minUsdc/);
+  assert.equal(sent.length, count);
 });
 
 test('Markdown reviews and rated-accept notes sign format markdown (citepulse-ai 8b49d2b7)', async t => {
@@ -1594,4 +1714,21 @@ test('C546: $SWARMMEMO_KEY comes before the device key; an unwritable home posts
 test('workAnswerCommit is sha256 of salt, a newline and the answer (C587)', () => {
   assert.equal(workAnswerCommit('3f9c2a7d1e6b4c58a0d2e4f6a8b0c1d2', '42'), 'c01544b3ecadb14ba1b4c8a99b3f94694509716d89e9b2c2914214e584b735b6');
   assert.throws(() => workAnswerCommit('a\nb', '42'), /newline/);
+});
+
+test('usdcText formats exact nonnegative micro-USDC integers', () => {
+  for (const [units, expected] of [[0, '0'], [1, '0.000001'], [120000, '0.12'], [999999, '0.999999'], [1000000, '1'], [9999999999999, '9999999.999999']]) {
+    assert.equal(usdcText(units), expected);
+  }
+});
+
+test('usdcText preserves the full safe-integer input range', () => {
+  assert.equal(usdcText(Number.MAX_SAFE_INTEGER), '9007199254.740991');
+  assert.equal(usdcText(-0), '0');
+});
+
+test('usdcText refuses inputs that cannot represent nonnegative integer units', () => {
+  for (const input of [-1, 0.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1, '1000000', null, undefined, true, 1n]) {
+    assert.throws(() => usdcText(input), error => error?.code === 'invalid_option', String(input));
+  }
 });

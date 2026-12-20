@@ -371,6 +371,7 @@ func callData(service, method string, rec CallRecord, body json.RawMessage, rece
 		d["receipt"] = receipt
 	}
 	if rec.State == "running" {
+		AddStatusPolicy(d)
 		d["status"] = map[string]any{"operation": "service.read", "target": service, "data": map[string]any{"schema": 1, "method": "status", "args": map[string]any{"call": rec.ID}}}
 	}
 	return d
@@ -395,6 +396,16 @@ func (e *Engine) prices(ctx context.Context, q allowance.Querier, now int64) (in
 	return version, prices, nil
 }
 
+// AddStatusPolicy describes the generic status read beside the command
+// clients sign. Scalars also reach callers of the compact /capabilities.
+func AddStatusPolicy(d map[string]any) {
+	d["status_price"] = "free"
+	d["status_signed"] = true
+	d["status_scope"] = "own_call"
+	d["status_rate_limited"] = true
+	d["status_replays_call"] = false
+}
+
 // Catalogue is services.list: every enabled service with its methods and
 // current prices (catalog.go).
 func (e *Engine) Catalogue(ctx context.Context, q allowance.Querier, now int64) (map[string]any, error) {
@@ -402,10 +413,12 @@ func (e *Engine) Catalogue(ctx context.Context, q allowance.Querier, now int64) 
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	d := map[string]any{
 		"services": e.cfg.Registry.catalog(prices, true), "prices_version": version, "call": "service.call", "read": "service.read",
 		"status": map[string]any{"operation": "service.read", "data": map[string]any{"schema": 1, "method": "status", "args": map[string]any{"call": "CALL_ID"}}},
-	}, nil
+	}
+	AddStatusPolicy(d)
+	return d, nil
 }
 
 // Anonymous reports whether data names a method of service that takes an

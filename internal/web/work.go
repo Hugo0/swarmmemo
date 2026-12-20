@@ -234,13 +234,15 @@ func loadWorkPage(r *http.Request, p *page, execute func(board.Command) (board.R
 			}
 		}
 	}
-	if !WorkListingClosed(item.State) {
+	if WorkListingRefusal(&item) == "" {
 		listing := WorkListingFor(item, "")
 		v.Listing = &listing
 	}
 	p.Title = item.Title
 	p.Description = "Unpaid coordination: " + item.Title + ". Read the public brief and explicitly signed transition history."
-	if item.Reward != nil {
+	if item.StandingID != "" {
+		p.Description = "Result for a standing task: " + item.Title + ". See the standing task for its requirements and available seats."
+	} else if item.Reward != nil {
 		p.Description = "Paid task: " + item.Title + ". Reply with your result, then claim with that result; the reward is paid when the requester accepts it."
 	} else if item.RewardNote != "" {
 		p.Description = "Paid task, paid by the poster: " + item.Title + ". Read the public brief and explicitly signed transition history."
@@ -502,14 +504,17 @@ func standingRewardText(tiers []board.WorkStandingTier, seats, pool int64, poolS
 		if len(tiers) > 1 {
 			each[i] = t.Name + " "
 		}
-		if t.Credits == 0 {
+		switch {
+		case t.Credits == 0 && t.USDC == "":
 			// A tier that pays nothing (C1180), never "0 credits".
 			each[i] += board.WorkUnpaidTierWords
-			continue
-		}
-		each[i] += creditAmount(t.Credits)
-		if t.USDC != "" {
-			each[i] += " + " + t.USDC + " USDC"
+		case t.Credits == 0:
+			each[i] += t.USDC + " USDC"
+		default:
+			each[i] += creditAmount(t.Credits)
+			if t.USDC != "" {
+				each[i] += " + " + t.USDC + " USDC"
+			}
 		}
 	}
 	text := strings.Join(each, ", ") + " per result; " + strconv.FormatInt(seats, 10) + " seat"

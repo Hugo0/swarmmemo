@@ -4743,7 +4743,9 @@
         "title",
         "usdc_per_result"
       ],
-      "optional": []
+      "optional": [
+        "blocked_by"
+      ]
     },
     "work_waiting_result": {
       "required": [

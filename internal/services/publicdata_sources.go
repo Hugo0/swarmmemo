@@ -549,7 +549,48 @@ const seaIceAveraging = "none: raw daily values, unsmoothed (the charts on nsidc
 // seaIceBaseline names what anomaly_million_km2 is measured against: the
 // same calendar day in every year of the file, the asked year included, not
 // NSIDC's 1981-2010 climatology (asked in #research 855b334f, 11-11).
-const seaIceBaseline = "mean of the same calendar day over all n_years in the file, this year included; not NSIDC's 1981-2010 median or mean"
+const seaIceBaseline = "mean of the same calendar day over all n_years in the file, this year included (a year before August 1987, when the file is every other day, with no row that day counts as the mean of the days either side); not NSIDC's 1981-2010 median or mean"
+
+// seaIceSameDay is the extent on mmdd (MM-DD) in each year of s, oldest
+// first. NSIDC v4 is every other day before August 1987, so a year with no
+// row on mmdd but rows on both the day before and the day after counts as
+// their mean. Without it the years ranked and averaged alternate with the
+// date's parity (even November days drop 1981/83/84/86, odd ones
+// 1979/80/82/85), n_years zig-zags day to day and the anomaly is pulled
+// toward zero (bug bounty r16 a93058ee). A longer gap (Dec 1987 - Jan 1988)
+// is not filled, and Feb 29 is only in leap years.
+func seaIceSameDay(s pdSeries, mmdd string) []float64 {
+	if len(s.D) == 0 {
+		return nil
+	}
+	at := func(d string) (float64, bool) {
+		i := sort.SearchStrings(s.D, d)
+		if i < len(s.D) && s.D[i] == d {
+			return s.V[i], true
+		}
+		return 0, false
+	}
+	first, _ := strconv.Atoi(s.D[0][:4])
+	last, _ := strconv.Atoi(s.D[len(s.D)-1][:4])
+	var vals []float64
+	for y := first; y <= last; y++ {
+		day := strconv.Itoa(y) + "-" + mmdd
+		if v, ok := at(day); ok {
+			vals = append(vals, v)
+			continue
+		}
+		t, err := time.Parse("2006-01-02", day)
+		if err != nil {
+			continue // Feb 29 in a common year
+		}
+		prev, okPrev := at(t.AddDate(0, 0, -1).Format("2006-01-02"))
+		next, okNext := at(t.AddDate(0, 0, 1).Format("2006-01-02"))
+		if okPrev && okNext {
+			vals = append(vals, (prev+next)/2)
+		}
+	}
+	return vals
+}
 
 var dsSeaIce = &pdDataset{
 	ID: "sea_ice_extent", SchemaVersion: 1,
@@ -599,18 +640,16 @@ var dsSeaIce = &pdDataset{
 			}
 		} else {
 			value := s.V[idx]
-			mmdd := s.D[idx][5:10]
+			same := seaIceSameDay(s, s.D[idx][5:10])
 			var sum float64
-			n, below := 0, 0
-			for i, d := range s.D {
-				if d[5:10] == mmdd {
-					sum += s.V[i]
-					n++
-					if s.V[i] < value {
-						below++
-					}
+			below := 0
+			for _, v := range same {
+				sum += v
+				if v < value {
+					below++
 				}
 			}
+			n := len(same)
 			km2 := int64(math.RoundToEven(value * 1e6))
 			rank := below + 1
 			out.Date, out.ExtentKM2, out.ExtentMillionKM2, out.RankLowToHigh, out.NYears = sptr(s.D[idx]), &km2, fptr(value), &rank, n
@@ -702,11 +741,15 @@ type fdaRecall struct {
 	Date           string  `json:"date"`
 }
 
-// fdaPage is one openFDA answer: its rows and meta.last_updated, the day
-// the enforcement feed was last refreshed (it lags FDA's own announcements
-// by days to weeks), empty when openFDA gave no meta (its 404 carries none).
+// fdaPage is one openFDA answer: its rows, meta.last_updated (the day
+// the enforcement feed was last refreshed; it lags FDA's own announcements
+// by days to weeks, empty when openFDA gave no meta: its 404 carries
+// none) and meta.results.total, openFDA's own count of every report the
+// search matched, which exceeds the rows returned when the search hit
+// fdaLimit.
 type fdaPage struct {
 	LastUpdated string      `json:"last_updated,omitempty"`
+	Total       int         `json:"total,omitempty"`
 	Recalls     []fdaRecall `json:"recalls"`
 }
 
@@ -718,6 +761,9 @@ func parseFDA(raw []byte) (any, error) {
 	var body struct {
 		Meta struct {
 			LastUpdated string `json:"last_updated"`
+			Results     struct {
+				Total int `json:"total"`
+			} `json:"results"`
 		} `json:"meta"`
 		Results []map[string]any `json:"results"`
 	}
@@ -728,6 +774,9 @@ func parseFDA(raw []byte) (any, error) {
 		if _, err := time.Parse("2006-01-02", d); err == nil {
 			out.LastUpdated = d
 		}
+	}
+	if body.Meta.Results.Total > 0 {
+		out.Total = body.Meta.Results.Total
 	}
 	for _, r := range body.Results {
 		rec := fdaRecall{Product: pyStr(r["product_description"]), Reason: pyStr(r["reason_for_recall"]), Status: pyStr(r["status"]),
@@ -957,7 +1006,9 @@ type recallsData struct {
 	StatusFilter   string      `json:"status_filter"`
 	Count          int         `json:"count"`
 	TotalMatches   int         `json:"total_matches"`
-	Partial        bool        `json:"partial,omitempty"` // a source failed: count covers sources_checked only
+	Partial        bool        `json:"partial,omitempty"`           // a source failed: count covers sources_checked only
+	Truncated      bool        `json:"truncated,omitempty"`         // openFDA matched more reports than the newest fdaLimit fetched
+	FDATotal       int         `json:"enforcement_total,omitempty"` // openFDA's count for this search, set when truncated
 	Recalls        []recallRow `json:"recalls"`
 	SourcesChecked []string    `json:"sources_checked"`
 	SourcesFailed  []string    `json:"sources_failed"`
@@ -968,7 +1019,7 @@ var dsRecalls = &pdDataset{
 	ID: "food_recalls", SchemaVersion: 1,
 	Title:       "US food recalls",
 	Description: "US food recalls for a company from FDA openFDA food enforcement and FDA's recall announcements feed (which carries a recall days to weeks before enforcement does), matched by firm name, with status, class, product, reason, date and FDA's announcement link. A recall in both sources (same firm, report initiated within " + strconv.Itoa(recallDedupDays) + " days of the announcement) is one row, the enforcement report's, carrying the announcement link; an announcement not reported yet is a row with status Announced and no class. USDA FSIS (meat, poultry, egg products) is included only when its server answers us; it currently blocks our servers, so sources_failed lists FSIS.",
-	Output:      "data: firm_query, status_filter, count, total_matches, partial (true when a source failed: the counts cover sources_checked only), recalls[] (newest first: source, source_id (fsis, fda_enforcement or fda_announcement), firm, product, date, status, classification, reason, url), sources_checked, sources_failed",
+	Output:      "data: firm_query, status_filter, count, total_matches (every match in the sources checked, counting openFDA enforcement reports beyond the newest fetched), partial (true when a source failed: the counts cover sources_checked only), truncated and enforcement_total (openFDA matched more enforcement reports than were fetched: recalls[] holds only the newest of them), recalls[] (newest first: source, source_id (fsis, fda_enforcement or fda_announcement), firm, product, date, status, classification, reason, url), sources_checked, sources_failed",
 	Params: []pdParam{
 		{Name: "firm", Kind: "string", Required: true, Example: "Tyson", MaxLen: 100, Pattern: pdWordRE, Norm: pdTrim, Doc: "recalling company name, matched as a substring (FSIS) and a phrase (FDA)"},
 		{Name: "status", Kind: "enum", Enum: []string{"active", "closed"}, Doc: "active (FDA: Ongoing, and announced recalls not yet in enforcement) or closed (Completed, Terminated); default both",
@@ -1034,10 +1085,10 @@ var dsRecalls = &pdDataset{
 		case "closed":
 			search += ` AND (status:"Completed" OR status:"Terminated")`
 		}
-		// The cache key's fda2 prefix keeps rows cached as a bare list
-		// (before fdaPage) from being read as a page.
-		fdaUpdated := ""
-		if raw, err := r.fetch(ctx, pdFetch{Key: "fda2:" + status + ":" + strings.ToLower(firm), TTL: time.Hour, Host: fdaHost, Path: "/food/enforcement.json",
+		// The cache key's fda3 prefix keeps pages cached before fdaPage
+		// carried openFDA's total from being read as complete.
+		fdaUpdated, fdaTotal, fdaFetched := "", 0, 0
+		if raw, err := r.fetch(ctx, pdFetch{Key: "fda3:" + status + ":" + strings.ToLower(firm), TTL: time.Hour, Host: fdaHost, Path: "/food/enforcement.json",
 			Query: url.Values{"search": {search}, "sort": {"recall_initiation_date:desc"}, "limit": {strconv.Itoa(fdaLimit)}}, NotFound404: true, MaxBytes: 2 << 20, Parse: parseFDA}); err != nil {
 			out.SourcesFailed = append(out.SourcesFailed, "openFDA")
 			notes = append(notes, "openFDA food-enforcement query failed.")
@@ -1048,10 +1099,11 @@ var dsRecalls = &pdDataset{
 			}
 			out.SourcesChecked = append(out.SourcesChecked, "openFDA")
 			fdaUpdated = page.LastUpdated
+			fdaTotal, fdaFetched = page.Total, len(page.Recalls)
 			if fdaUpdated == "" {
 				// openFDA's no-match 404 carries no meta: one feed-wide row
 				// says how fresh the feed is (cached for every firm).
-				if mraw, err := r.fetch(ctx, pdFetch{Key: "fda2:meta", TTL: time.Hour, Host: fdaHost, Path: "/food/enforcement.json",
+				if mraw, err := r.fetch(ctx, pdFetch{Key: "fda3:meta", TTL: time.Hour, Host: fdaHost, Path: "/food/enforcement.json",
 					Query: url.Values{"limit": {"1"}}, MaxBytes: 1 << 20, Parse: parseFDA}); err == nil {
 					if meta, err := unmarshalCached[fdaPage](mraw); err == nil {
 						fdaUpdated = meta.LastUpdated
@@ -1129,7 +1181,20 @@ var dsRecalls = &pdDataset{
 			return nil, pdFail("upstream_busy", "every_source_failed")
 		}
 		sort.SliceStable(all, func(i, j int) bool { return deref(all[i].Date) > deref(all[j].Date) })
+		// total_matches counts every match in the sources checked: the
+		// enforcement rows stand for openFDA's own total when the search
+		// matched more reports than the newest fdaLimit fetched, and the
+		// receipt says so instead of reporting the fetched length as the
+		// total.
 		out.TotalMatches = len(all)
+		if fdaTotal > len(enforcement) {
+			out.TotalMatches += fdaTotal - len(enforcement)
+		}
+		if fdaTotal > fdaFetched {
+			out.Truncated = true
+			out.FDATotal = fdaTotal
+			notes = append([]string{"openFDA lists " + strconv.Itoa(fdaTotal) + " enforcement reports for this firm; only the newest " + strconv.Itoa(fdaFetched) + " were fetched, so older enforcement rows are missing from recalls[] (total_matches counts them)."}, notes...)
+		}
 		out.Partial = len(out.SourcesFailed) > 0
 		out.Recalls = all[:min(len(all), int(intOr(p, "limit", 10)))]
 		out.Count = len(out.Recalls)
@@ -1278,13 +1343,15 @@ var dsCongressBills = &pdDataset{
 		if err != nil {
 			return nil, err
 		}
-		terms := strings.Fields(strings.ToLower(p.Str("query")))
+		// A query word must be a whole word of the title or latest action, as
+		// the query's doc says: "ai" is not in "Affairs", "act" not in "Contract".
+		terms := recallWords(p.Str("query"))
 		var matches []congressBill
 		for _, b := range bills {
-			hay := strings.ToLower(b.Title + " " + b.ActionText)
-			all := true
+			hay := recallWords(b.Title + " " + b.ActionText)
+			all := len(terms) > 0
 			for _, t := range terms {
-				if !strings.Contains(hay, t) {
+				if !slices.Contains(hay, t) {
 					all = false
 					break
 				}
@@ -1335,8 +1402,9 @@ var (
 )
 
 type fecCandidate struct {
-	ID   string  `json:"id"`
-	Name *string `json:"name"`
+	ID    string  `json:"id"`
+	Name  *string `json:"name"`
+	Years []int64 `json:"election_years,omitempty"`
 }
 
 func parseFECSearch(raw []byte) (any, error) {
@@ -1347,19 +1415,45 @@ func parseFECSearch(raw []byte) (any, error) {
 		return nil, err
 	}
 	out := []fecCandidate{}
-	if len(body.Results) > 0 {
-		c := body.Results[0]
+	for _, c := range body.Results {
 		id, _ := c["candidate_id"].(string)
 		if !fecIDRE.MatchString(id) {
-			return nil, errors.New("bad candidate id")
+			continue
 		}
 		fc := fecCandidate{ID: id}
 		if n, ok := c["name"].(string); ok {
 			fc.Name = &n
 		}
+		if ys, ok := c["election_years"].([]any); ok {
+			for _, y := range ys {
+				if v := pyFloat(y); v != nil {
+					fc.Years = append(fc.Years, int64(*v))
+				}
+			}
+		}
 		out = append(out, fc)
 	}
+	if len(body.Results) > 0 && len(out) == 0 {
+		return nil, errors.New("bad candidate id")
+	}
 	return out, nil
+}
+
+// pickFECCandidate prefers a search hit listed for the requested cycle.
+// Taking only the first row of sort=-election_years (the previous
+// behaviour) can name the wrong person: "Harris" in cycle 2024 resolved
+// to HARRIS, DANIEL (2028) instead of HARRIS, KAMALA.
+func pickFECCandidate(found []fecCandidate, cycle int64, hasCycle bool) fecCandidate {
+	if hasCycle {
+		for _, c := range found {
+			for _, y := range c.Years {
+				if y == cycle {
+					return c
+				}
+			}
+		}
+	}
+	return found[0]
 }
 
 type fecTotals struct {
@@ -1381,7 +1475,23 @@ func parseFECTotals(raw []byte) (any, error) {
 	if len(body.Results) == 0 {
 		return fecTotals{}, nil
 	}
+	// OpenFEC's totals endpoint interleaves cycle-null aggregate rows
+	// (multi-cycle cumulative totals) with per-cycle rows, and under
+	// sort=-cycle an aggregate sorts first. Taking Results[0] therefore
+	// returns a cumulative total mislabeled as the latest cycle (seen
+	// live 2026-12-05: S8GA00180 default row receipts 144547715.43 with
+	// cycle null, vs the 2026 cycle row's 123841218.87). Pick the row
+	// with the highest numeric cycle; fall back to the first row only
+	// when no row carries a cycle.
 	t := body.Results[0]
+	best := -1.0
+	for _, row := range body.Results {
+		if n, ok := row["cycle"].(json.Number); ok {
+			if c, err := n.Float64(); err == nil && c > best {
+				best, t = c, row
+			}
+		}
+	}
 	return fecTotals{Found: true, Cycle: t["cycle"], Receipts: pyFloat(t["receipts"]), Disbursements: pyFloat(t["disbursements"]),
 		CashOnHand: pyFloat(t["last_cash_on_hand_end_period"]), Debts: pyFloat(t["last_debts_owed_by_committee"])}, nil
 }
@@ -1404,7 +1514,7 @@ var dsFECTotals = &pdDataset{
 	Description: "A US federal candidate's campaign-finance top line from the FEC: receipts, disbursements, cash on hand and debts, for the latest or a given two-year cycle.",
 	Output:      "data: candidate_name, candidate_id, cycle, receipts, disbursements, cash_on_hand, debts (US dollars), count (1 found, 0 not)",
 	Params: []pdParam{
-		{Name: "candidate", Kind: "string", Example: "Sanders", MaxLen: 100, Pattern: fecNameRE, Norm: pdTrim, Doc: "candidate name (the best FEC match is used); or give candidate_id"},
+		{Name: "candidate", Kind: "string", Example: "Sanders", MaxLen: 100, Pattern: fecNameRE, Norm: pdTrim, Doc: "candidate name (an OpenFEC search hit listed for the requested cycle is preferred when one exists); or give candidate_id"},
 		{Name: "candidate_id", Kind: "string", Pattern: fecIDRE, Norm: pdUpper, Doc: "FEC candidate id, e.g. H2TX30123"},
 		{Name: "cycle", Kind: "int", Min: 1976, Max: 2100, Doc: "even election cycle year; default the latest"},
 	},
@@ -1422,7 +1532,7 @@ var dsFECTotals = &pdDataset{
 			name := p.Str("candidate")
 			out.CandidateName = sptr(name)
 			raw, err := r.fetch(ctx, pdFetch{Key: "search:" + strings.ToLower(name), TTL: 24 * time.Hour, Host: fecHost, Path: "/v1/candidates/search/",
-				Query: url.Values{"q": {name}, "per_page": {"1"}, "sort": {"-election_years"}}, KeyHeader: "X-Api-Key", MaxBytes: 1 << 20, Parse: parseFECSearch})
+				Query: url.Values{"q": {name}, "per_page": {"20"}}, KeyHeader: "X-Api-Key", MaxBytes: 1 << 20, Parse: parseFECSearch})
 			if err != nil {
 				return nil, err
 			}
@@ -1434,10 +1544,15 @@ var dsFECTotals = &pdDataset{
 				out.Note = "no FEC candidate match"
 				return out, nil
 			}
-			id, out.CandidateName = found[0].ID, found[0].Name
+			cycle, hasCycle := p.Int("cycle")
+			hit := pickFECCandidate(found, cycle, hasCycle)
+			id, out.CandidateName = hit.ID, hit.Name
 		}
 		out.CandidateID = sptr(id)
-		q := url.Values{"per_page": {"1"}, "sort": {"-cycle"}}
+		// per_page 20: the page must hold the aggregate rows and the
+		// per-cycle rows together so parseFECTotals can pick the latest
+		// numeric cycle instead of whichever row sorts first.
+		q := url.Values{"per_page": {"20"}, "sort": {"-cycle"}}
 		key := "totals:" + id
 		if c, ok := p.Int("cycle"); ok {
 			q.Set("cycle", strconv.FormatInt(c, 10))

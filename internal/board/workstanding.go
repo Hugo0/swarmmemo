@@ -1114,8 +1114,20 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 		// C933: a full queue is not final: the queued results open first,
 		// and a seat for a new one frees as the requester judges them.
 		if n.queued >= st.Seats && now < until {
-			return &Error{Status: 409, Code: "seats_full", Details: map[string]any{"blocked_by": blockedBy, "queued": n.queued},
+			// docs/PROTOCOL.md:5075-5079: while no seat is open, error.details carries
+			// blocked_by and next_open_at, or final: true when no clock lifts it. A full
+			// queue is exactly that case, and used to answer with neither, so an agent
+			// could not tell a wait from the end of the round.
+			details := map[string]any{"blocked_by": blockedBy, "queued": n.queued}
+			e := &Error{Status: 409, Code: "seats_full", Details: details,
 				Message: fmt.Sprintf("No seat is open on this task right now, and its queue is full (%s queued for %s): they open first, and a seat for a new result frees as the requester judges them. Read work.get standing (open, queued) before sending again.", plural(n.queued, "result"), plural(st.Seats, "seat"))}
+			if next > now {
+				details["next_open_at"] = next
+				e.until(next, now)
+			} else {
+				details["final"] = true
+			}
+			return e
 		}
 		return refusal
 	}
@@ -2445,7 +2457,7 @@ func (p *WorkStanding) blockedNote() string {
 		}
 		return fmt.Sprintf("seats full, %d submitted awaiting verdict", p.Submitted)
 	case StandingBlockedPool:
-		return "the credit pool holds no reward for another result until a reject or the next accept"
+		return "the credit pool holds no reward for another result until a reject, the next accept, or a waiting result lapses at its verdict deadline"
 	case StandingBlockedOwnResult:
 		return "your result awaits its verdict; send the next once it is decided"
 	case StandingBlockedPerAgentDay:
@@ -2463,7 +2475,13 @@ func (p *WorkStanding) blockedNote() string {
 // lifts by itself. links holds what a page has read for account already
 // (nil reads them for this call alone). It says whether one applies.
 func (s *Store) standingReaderBlock(ctx context.Context, q workQuerier, links *claimLinks, id, account string, p *WorkStanding, now int64) (bool, error) {
-	if p.Open == 0 || account == "" {
+	if account == "" {
+		return false, nil
+	}
+	// A task that takes no result at all (its rounds' results_max, or
+	// results_until passed) is blocked for every agent alike: its own block
+	// is the reason there, and the reader's own limits decide nothing.
+	if p.Open == 0 && standingTakesNoResult(p) {
 		return false, nil
 	}
 	you, err := s.standingReaderLimit(ctx, q, links, id, account, p, now)
@@ -2474,8 +2492,18 @@ func (s *Store) standingReaderBlock(ctx context.Context, q workQuerier, links *c
 	return true, nil
 }
 
+// standingTakesNoResult says a standing task takes no result now for any
+// agent (its rounds' results_max reached, or results_until passed): its own
+// block is the reason a reader sees, so no reader's own limit is named.
+func standingTakesNoResult(p *WorkStanding) bool {
+	return p.BlockedBy == StandingBlockedResultsMax || p.BlockedBy == StandingBlockedResultsUntil
+}
+
 // applyReaderLimit sets p's blocked_by, next_open_at and blocked_note to
-// the reading agent's own limit you, while a seat is open to others (C444).
+// the reading agent's own limit you (C444): its limit holds whatever the
+// seats say, so it is named even when no seat is open to anyone. A
+// task-level block that reads "the rest open through the UTC day" would
+// otherwise promise a seat this agent cannot take today.
 func (p *WorkStanding) applyReaderLimit(you *WorkYou) {
 	p.BlockedBy = you.BlockedBy
 	if you.NextClaimAt > 0 {

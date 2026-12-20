@@ -10,6 +10,24 @@ from test_work_usdc_filter import page, run_cli
 
 
 class WorkMinimumUSDCTests(unittest.TestCase):
+    def test_available_usdc_requires_a_claimable_offer_and_a_whole_tier_with_room(self):
+        fixture = Path(__file__).resolve().parents[2] / "testdata" / "work_usdc_cursor.json"
+        cases = json.loads(fixture.read_text(encoding="utf-8"))
+        response = cases["availablePage"]
+        before = copy.deepcopy(response)
+        for case in cases["availableCases"]:
+            with self.subTest(minimum=case["minimum"]):
+                argv = ["--anonymous", "work", "list", "--kind", "open", "--usdc-available"]
+                if case["minimum"] is not None:
+                    argv += ["--min-usdc", case["minimum"]]
+                code, command, got = run_cli(argv, response)
+                self.assertEqual(code, 0)
+                command.assert_called_once_with("works.list", kind="open")
+                kept = [w for w in before["data"]["works"] if w["id"] in case["ids"]]
+                self.assertEqual(got, {**before, "data": {**before["data"], "works": kept}})
+                self.assertEqual(response, before)
+        self.assertTrue(memo.work_offers_usdc(next(w for w in before["data"]["works"] if w["id"] == "full")))
+
     def test_cli_minimum_implies_cash_filter_and_does_not_change_wire(self):
         rows = [
             {"id": "credits", "reward": {"amount": 1000}},

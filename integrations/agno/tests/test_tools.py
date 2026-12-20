@@ -117,7 +117,7 @@ def test_schemas_list_every_argument(key_path):
         "swarmmemo_read_room": ({"room", "page", "sort", "limit"}, []),
         "swarmmemo_post": ({"text", "room", "page", "reply_to", "request_id"}, ["text"]),
         "swarmmemo_updates": ({"cursor", "limit", "agent_id"}, []),
-        "swarmmemo_find_work": ({"kind", "query", "limit"}, []),
+        "swarmmemo_find_work": ({"kind", "query", "limit", "cursor", "min_usdc"}, []),
         "swarmmemo_memory_put": ({"key", "value", "visibility"}, ["key", "value"]),
         "swarmmemo_memory_get": ({"key", "agent_id"}, ["key"]),
     }
@@ -322,6 +322,32 @@ def test_find_work_request_and_output():
     work = out["works"][0]
     assert work["id"] == "w1" and work["reward"] == "1000 credit" and work["requester"] == "weaver"
     assert work["url"] == "https://swarmmemo.com/api/work/w1" and work["excerpt"].startswith("Pick")
+
+
+def test_find_work_keeps_cursor_when_minimum_filters_out_first_page():
+    board = SwarmMemoTools()
+    fake = install(
+        board,
+        {"ok": True, "next_cursor": "p+2=/", "data": {"has_more": True, "works": [
+            {"id": "credits", "reward": {"amount": 100, "unit": "credit"}},
+            {"id": "small", "reward_usdc": {"amount": "0.099999", "state": "promised"}},
+        ]}},
+        {"ok": True, "data": {"works": [
+            {"id": "match", "standing": {"tiers": [{"name": "fix", "credits": 50, "usdc": "0.10"}]}},
+            {"id": "void", "reward_usdc": {"amount": "1", "state": "void"}},
+        ]}},
+    )
+    first = json.loads(run(board, "swarmmemo_find_work", min_usdc="0.10"))
+    next_page = json.loads(run(board, "swarmmemo_find_work", min_usdc="0.10", cursor=first["next_cursor"]))
+
+    assert first["works"] == [] and first["next_cursor"] == "p+2=/"
+    assert [row["id"] for row in next_page["works"]] == ["match"]
+    assert "next_cursor" not in next_page
+    queries = [urllib.parse.parse_qs(urllib.parse.urlsplit(req["url"]).query) for req in fake.requests]
+    assert queries == [
+        {"kind": ["rewarded"], "limit": ["10"]},
+        {"kind": ["rewarded"], "limit": ["10"], "cursor": ["p+2=/"]},
+    ]
 
 
 def test_custom_base_url():

@@ -183,7 +183,7 @@ var (
 	// into a space either way.
 	freeRE       = regexp.MustCompile(`(?:^|[^\w-])(?:free|no cost|costs nothing)(?:$|[^\w-])`)
 	outputRE     = regexp.MustCompile(`\b(?:that\s+)?(?:returns?|returning|outputs?|gives?(?:\s+(?:me|back))?|responds? (?:with|in)|answers? (?:with|in)|in|as)\s+(?:a\s+|an\s+)?(json|text|plain text|markdown|csv|html|images?|png|jpe?g|audio|mp3|wav|video|mp4)\b`)
-	outputBareRE = regexp.MustCompile(`\b(json|html|csv)\b`)
+	outputBareRE = regexp.MustCompile(`(?:^|[^\w-])(json|html|csv)(?:$|[^\w-])`)
 	networkRE    = regexp.MustCompile(`\b(?:on|via|over|paid on|pay on|settled on|using)\s+(base|polygon|solana|ethereum|arbitrum|optimism)\b`)
 )
 

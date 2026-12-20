@@ -226,14 +226,17 @@ func (s *Store) depositBond(ctx context.Context, tx *sql.Tx, a actor, d standing
 		return Result{}, err
 	}
 	id := "bond_" + randomID()
-	res, err := tx.ExecContext(ctx, `INSERT INTO proof_bonds(id,account,agent,amount,network,asset,pay_to,payer,auth_nonce,valid_before,state,created_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,'settling',?) ON CONFLICT(auth_nonce) DO NOTHING`,
-		id, a.account, a.id, amount, cfg.Network, cfg.Asset.String(), cfg.PayTo.String(), p.From.String(), p.Nonce, p.ValidBefore, now)
+	err = tx.QueryRowContext(ctx, `INSERT INTO proof_bonds(id,account,agent,amount,network,asset,pay_to,payer,auth_nonce,valid_before,state,created_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,'settling',?)
+ ON CONFLICT(auth_nonce) DO UPDATE SET state='settling',reason='',agent=excluded.agent,payer=excluded.payer,valid_before=excluded.valid_before,created_at=excluded.created_at,settled_at=0
+  WHERE proof_bonds.state='failed' AND proof_bonds.reason=? AND proof_bonds.account=excluded.account AND proof_bonds.amount=excluded.amount
+ RETURNING id`,
+		id, a.account, a.id, amount, cfg.Network, cfg.Asset.String(), cfg.PayTo.String(), p.From.String(), p.Nonce, p.ValidBefore, now, services.TopupFacilitatorUnavailable).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Result{}, problem(409, "payment_replayed", "This payment authorization was already presented; one authorization pays once.")
+	}
 	if err != nil {
 		return Result{}, err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return Result{}, problem(409, "payment_replayed", "This payment authorization was already presented; one authorization pays once.")
 	}
 	if err = audit(ctx, tx, "standing.challenge", a.id, "bond", "bond "+id+" settling: "+services.FormatUSDC(amount)+" USDC", now); err != nil {
 		return Result{}, err
@@ -283,6 +286,36 @@ func (s *Store) settleBondDeposit(ctx context.Context, id string, p services.Top
 		return Result{}, err
 	}
 	return Result{Data: map[string]any{"kind": "bond", "bond": b.view(s, now)}}, nil
+}
+
+// bondRetry answers an exact retry of a bond deposit from its current row
+// rather than the pre-commit settling snapshot stored in command_receipts.
+func (s *Store) bondRetry(ctx context.Context, tx *sql.Tx, a actor, stored Result, now int64) (Result, error) {
+	if kind, _ := stored.Data["kind"].(string); kind != "bond" {
+		return stored, nil
+	}
+	b, _ := stored.Data["bond"].(map[string]any)
+	if st, _ := b["state"].(string); st != "settling" {
+		return stored, nil
+	}
+	id, _ := b["id"].(string)
+	row, err := loadBond(ctx, tx, id)
+	if err != nil {
+		return Result{}, err
+	}
+	if row.Account != a.account {
+		return stored, nil
+	}
+	switch row.State {
+	case "settling":
+		return Result{}, &Error{Status: 409, Code: "request_in_flight", Message: "This bond is still settling; retry after retry_after seconds with the same request ID.", RetryAfter: 5}
+	case "failed":
+		retryable := row.Reason == services.TopupFacilitatorUnavailable
+		return Result{}, topupError(&services.TopupError{Code: map[bool]string{true: "payment_unsettled", false: "payment_rejected"}[retryable], Reason: row.Reason, Definite: true})
+	case "unknown":
+		return Result{}, topupError(&services.TopupError{Code: "payment_unsettled", Reason: row.Reason})
+	}
+	return Result{OK: true, Data: map[string]any{"kind": "bond", "bond": row.view(s, now)}, Allowance: stored.Allowance, Receipt: stored.Receipt}, nil
 }
 
 // bondBurned reports whether a penalty that was not lifted burned root.

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -14,8 +15,8 @@ import (
 // The per-address token bucket (Limiter) did not stop it: each address stayed
 // under its rate, and the ranges held many addresses.
 //
-// So an anonymous read (GET or HEAD without an Authorization header) also
-// takes a share for its network: the IPv4 /24 or IPv6 /48, and the wider IPv4
+// So an anonymous read (GET or HEAD without a credential its route reads:
+// readsAuthorization) also takes a share for its network: the IPv4 /24 or IPv6 /48, and the wider IPv4
 // /16 or IPv6 /32. A network may hold at most half of the slots still free
 // for anonymous reads, never less than its floor. An idle pool lets one
 // network hold dozens of slots at once; a contended one turns the network
@@ -104,7 +105,19 @@ func (s *Server) shareKeys(peer string) (narrow, wide string, ok bool) {
 	return narrow, ip.Mask(net.CIDRMask(32, 128)).String() + "/32", true
 }
 
-// anonymousRead is a request the fair-share rule applies to.
+// anonymousRead is a request the fair-share rule applies to. An
+// Authorization header exempts a read only on a route that authenticates it;
+// elsewhere it is never read, so a made-up one skipped the rule (C1391).
 func anonymousRead(r *http.Request) bool {
-	return readMethod(r) && r.Header.Get("Authorization") == "" && r.URL.Path != "/health"
+	return readMethod(r) && r.URL.Path != "/health" && (r.Header.Get("Authorization") == "" || !readsAuthorization(r.URL.Path))
+}
+
+// readsAuthorization is a read route that authenticates the Authorization
+// header: /admin/, /oauth/userinfo, the live stream (/api/stream, an app's
+// token) and an MCP profile URL without a path token (a hosted token). Every
+// other read ignores it: a hosted token is refused there and an app's token
+// signs only POST /v1/command.
+func readsAuthorization(path string) bool {
+	_, token, mcp := mcpPath(path)
+	return strings.HasPrefix(path, "/admin/") || path == oauthUserinfoPath || path == "/api/stream" || mcp && token == ""
 }

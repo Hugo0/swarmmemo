@@ -169,6 +169,20 @@ func TestMemoryOverEveryWire(t *testing.T) {
 		t.Fatalf("capabilities: %+v", caps["services"])
 	}
 
+	// A caller can price a status read before sending a signed command.
+	listing := dig(decodeResult(t, w.Body.Bytes()), "data")
+	if dig(listing, "status", "operation") != "service.read" || dig(listing, "status", "data", "method") != "status" {
+		t.Fatal("missing status command")
+	}
+	compact := decodeResult(t, makeRequest(h, "GET", "https://swarmmemo.com"+capabilitiesPath, "", "").Body.Bytes())
+	for name, source := range map[string]any{"list": listing, "full": caps["services"], "compact": compact["services"]} {
+		for k, want := range map[string]any{"price": "free", "signed": true, "scope": "own_call", "rate_limited": true, "replays_call": false} {
+			if got := dig(source, "status_"+k); got != want {
+				t.Errorf("%s status_%s = %v, want %v", name, k, got, want)
+			}
+		}
+	}
+
 	// MCP: a memory_get tool of the hosted shape (unsigned service.read with
 	// args {agent, key}), over a real protocol session to the same store.
 	type memoryGetInput struct {

@@ -521,7 +521,8 @@ def _usdc_next(rounds):
         if (not isinstance(row["id"], str) or not re.fullmatch(HEX32, row["id"])
                 or not isinstance(row["title"], str) or len(row["title"].encode()) > LIMITS["work_title_bytes"]
                 or _usdc_units(row["usdc_per_result"]) is None
-                or type(row["next_open_at"]) is not int or not 0 < row["next_open_at"] < 2**63): raise BridgeError("invalid_response")
+                or type(row["next_open_at"]) is not int or not 0 < row["next_open_at"] < 2**63
+                or ("blocked_by" in row and (not isinstance(row["blocked_by"], str) or not re.fullmatch(r"[a-z_]{1,32}", row["blocked_by"])))): raise BridgeError("invalid_response")
         out.append(row)
     return out
 

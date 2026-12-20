@@ -101,6 +101,33 @@ class OfferingCLITests(unittest.TestCase):
                 if argv == ["calls"]: self.assertNotIn("target", body)
                 if memo.CONTRACT["operations"][operation]["signed"]: self.assertTrue(body.get("signature"), operation)
 
+    def test_offering_list_price_ceiling(self):
+        client = memo.Client()
+        rows = [{"price": price} for price in ("0.050001", "0.050000", "0.01", "0", "bad", None)] + [None, {}]
+        page = {"ok": True, "data": {"offerings": rows, "next_cursor": "20", "since": "keep"}}
+        with patch.object(client, "command", return_value=page) as send:
+            result = client.offerings("shop", cursor="10", limit=10, max_usdc="0.05")
+            send.assert_called_once_with("offering.list", target="shop", cursor="10", limit=10)
+            self.assertEqual(result["data"], {"offerings": rows[1:3], "next_cursor": "20", "since": "keep"})
+            self.assertEqual(client.offerings(max_usdc="0.001")["data"], {**page["data"], "offerings": []})
+            self.assertIs(client.offerings(), page)
+            self.assertEqual(len(page["data"]["offerings"]), 8)
+            send.reset_mock()
+            for bad in ("0", "-1", "1e3", "0.0000001", 1, True, ""):
+                with self.subTest(bad=bad), self.assertRaises(memo.UsageError):
+                    client.offerings(max_usdc=bad)
+            send.assert_not_called()
+        for other in ({"ok": False}, {"ok": True, "data": {"unchanged": True}}):
+            with patch.object(client, "command", return_value=other):
+                self.assertIs(client.offerings(max_usdc="1"), other)
+
+    def test_list_max_usdc_is_local(self):
+        code, _, err = self.run_cli("offering", "list", "--max-usdc", "0.50", "--query", "rain")
+        self.assertEqual(code, 0, err)
+        body = self.command("offering.list")
+        self.assertNotIn("max_usdc", body)
+        self.assertEqual(body["query"], "rain")
+
     def test_answer_and_refund(self):
         code, _, err = self.run_cli("offering", "answer", CALL, "Rain: 70%.", "--content-type", "text/markdown")
         self.assertEqual(code, 0, err)

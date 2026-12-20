@@ -52,6 +52,19 @@ class Base64RuleTests(unittest.TestCase):
         with self.assertRaises(verify_log.VerifyError):
             verify_log.b64url(twin)
 
+    def test_base64url_decoder_is_strict_not_lenient(self):
+        """verify_log.b64url must reject '+' and '/' itself, not feed them to
+        urlsafe_b64decode, whose lenient discard of them Python deprecates: a
+        value that is not canonical base64url is refused, with no warning."""
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for bad in ("a+b", "a/b", "a=b", "a b", "a\nb"):
+                with self.subTest(value=bad):
+                    with self.assertRaises(verify_log.VerifyError):
+                        verify_log.b64url(bad, "the value")
+            self.assertEqual(verify_log.b64url(swarmmemo.b64(b"\x00\x01\x02")), b"\x00\x01\x02")
+
 
 if __name__ == "__main__":
     unittest.main()

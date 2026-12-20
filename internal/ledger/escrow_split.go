@@ -28,6 +28,11 @@ func (l *Ledger) EscrowSplit(ctx context.Context, q allowance.Querier, holdID st
 		return Hold{}, errors.New("ledger: an escrow split needs a request key of 1–256 bytes and an end after now")
 	}
 	id, _ := escrowKeys(src.Account, requestKey)
+	if id == holdID {
+		// Splitting into the source's own key would hand back the whole pool as
+		// if it were a carved child (GitHub PR #105).
+		return Hold{}, refuse("hold_not_held")
+	}
 	if h, ok, err := loadHold(ctx, q, id); err != nil || ok {
 		// A retry returns the same split; a key that names a finished hold is
 		// refused, so its caller never counts units that did not move.

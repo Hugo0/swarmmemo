@@ -477,8 +477,8 @@ session.capabilities()
             import select
             self.assertTrue(select.select([parent.stdout], [], [], 3)[0])
             child = int(parent.stdout.readline())
-            for _ in range(100):
-                if self.calls: break
+            deadline = time.monotonic() + 10  # a loaded machine can start the worker slowly
+            while not self.calls and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.assertTrue(self.calls)
             parent.kill(); parent.wait(timeout=3)
