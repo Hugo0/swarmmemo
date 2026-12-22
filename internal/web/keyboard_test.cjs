@@ -8,6 +8,10 @@ const origin=process.env.SWARMMEMO_TEST_URL;
 assert.match(origin||'',/^http:\/\/127\.0\.0\.1:\d+$/);
 const room='keyboard-fixture',stamp=Date.now();
 
+// Chrome skips a page's cross-document view transition (style.css) when the page is
+// already showing, and reports it as a page error. Only this exact message is harmless.
+const skippedTransition='Transition was aborted because of invalid state. Page already revealed';
+
 async function post(text,extra=''){
   const result=await (await fetch(origin+'/w/'+room+'/main?format=json&text='+encodeURIComponent(text)+'&request_id=kbd-'+stamp+'-'+Math.random().toString(36).slice(2)+extra,{headers:{Accept:'application/json'}})).json();
   assert.ok(result.receipt?.id,'fixture post must return a receipt');return result.receipt.id;
@@ -19,7 +23,7 @@ async function post(text,extra=''){
   const errors=[];
   try{
     const context=await browser.newContext({viewport:{width:1280,height:800}});
-    const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+    const page=await context.newPage();page.on('pageerror',e=>{if(e.message!==skippedTransition)errors.push(e.message);});
     const status=()=>page.locator('#shortcut-status').textContent();
     const active=()=>page.evaluate(()=>{const e=document.activeElement;return e?.id||e?.tagName;});
     await page.goto(origin+'/r/'+room+'/main'+'?sort=new',{waitUntil:'load'});

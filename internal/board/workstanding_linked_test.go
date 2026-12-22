@@ -167,3 +167,47 @@ func TestWorkStandingLinkedRefusalCountsTheGroup(t *testing.T) {
 		t.Fatalf("per_agent_day refusal %s %q", e.Code, e.Message)
 	}
 }
+
+// C1400 (nova, 5566bc52): a first-time worker's result on a first_work
+// round was refused per_agent_max_reached with "together you have sent 1",
+// though its account had sent nothing. The refusal is right: a linked key
+// spent the one result, and first_work, which reads the account alone, does
+// not lift that. It now says whose result it was and what linked means, and
+// so does the read before the claim.
+func TestWorkStandingLinkedRefusalSaysWhoseResults(t *testing.T) {
+	s := rewardStore(t)
+	owner, w1, sibling := keyFor(168), keyFor(169), keyFor(170)
+	mintCredit(t, s, keyID(owner), allowance.Paid, 10000)
+	storeBurst(t, s, "", w1, sibling)
+	ttl := int64(20 * 86400)
+	const linked = ", 0 by your own account and 1 by keys linked to it (an identity link, one burst of keys or a shared network), which count as one agent with you; this result itself was not judged"
+	for _, x := range []struct {
+		capped     bool
+		code, note string
+	}{
+		{true, "per_agent_max_reached", "keys linked to yours sent the 1 result per agent it takes (per_agent_max counts linked keys as one agent)"},
+		{false, "seat_limit", "your 1 result today taken by keys linked to yours (per_agent_day counts linked keys as one agent)"},
+	} {
+		id := rewardRequest(t, s, owner, "lobby")
+		create := map[string]any{"seats": 3, "reward": 100, "day_max": 20}
+		if x.capped {
+			create["per_agent_max"], create["eligibility"] = 1, WorkEligibilityFirstWork
+		}
+		run(t, s, standingCreate(s, owner, id, create, ttl))
+		_, c := standingClaim(t, s, w1, id, nil)
+		run(t, s, c)
+		w := run(t, s, signed(sibling, Command{Operation: "work.get", MessageID: id, Timestamp: s.now().Unix()})).Data["work"].(Work)
+		if w.Eligible == nil || *w.Eligible || w.Standing.BlockedNote != x.note {
+			t.Errorf("%s: sibling's read: eligible %v, note %q", x.code, w.Eligible, w.Standing.BlockedNote)
+		}
+		_, c = standingClaim(t, s, sibling, id, nil)
+		_, err := s.Execute(testContext, c, "test-origin")
+		var e *Error
+		if !errors.As(err, &e) || e.Code != x.code || !strings.Contains(e.Message, linked) {
+			t.Fatalf("want %s saying whose results, got %v", x.code, err)
+		}
+		if d, _ := e.Details.(map[string]any); x.capped && (d["sent"] != int64(1) || d["sent_by_linked_keys"] != int64(1)) {
+			t.Fatalf("details %#v", e.Details)
+		}
+	}
+}

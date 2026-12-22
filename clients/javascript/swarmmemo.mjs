@@ -1446,6 +1446,7 @@ export function dataFor(operation, fields = {}) {
   }
   const missing = Object.entries(spec.fields).filter(([name, field]) => field.required && !Object.hasOwn(data, name)).map(([name]) => name).sort();
   if (missing.length) fail('invalid_option', `${operation} data needs ${missing.join(', ')}.`);
+  if (operation === 'work.create') checkRewardUSDC(data);
   return data;
 }
 // One entry of an array field whose entries are objects (a checks list's check): its names,
@@ -1886,6 +1887,12 @@ function workUSDCAmount(value, what) {
   }
   return units;
 }
+// work.create data's USDC amounts, in reward and in each tier: the board reads them with
+// services.ParseUSDC, so a number or an unreadable string is refused here, not signed (C1409).
+function checkRewardUSDC({reward, tiers}) {
+  if (typeof reward === 'object' && reward?.usdc != null) workUSDCAmount(reward.usdc, 'A reward’s usdc');
+  if (Array.isArray(tiers)) for (const tier of tiers) if (typeof tier === 'object' && tier?.usdc != null) workUSDCAmount(tier.usdc, 'A tier’s usdc');
+}
 // works.list usdcOnly (carlita-bounty-agent bf5e187d): whether a row advertises USDC, a positive
 // reward_usdc that is not void (a pending standing result's up_to amount counts: the most it can
 // owe, C1154) or a standing tier with positive usdc. An advertised amount is not an award or a payment.
@@ -1955,12 +1962,7 @@ export function workCreateData({title, generation, capabilities = [], reward, re
   const options = new Set(WORK_STANDING_CREATE.map(camel)), standing = {}, others = {};
   for (const [name, value] of Object.entries(rest)) (options.has(name) ? standing : others)[name] = value;
   const data = {generation: text(generation), title: text(title), capabilities: listOf(capabilities), reward, reviewer, reviewer_fee: reviewerFee, eligibility, reward_note: rewardNote, ...others};
-  // A reward object with a usdc asset is a standing task's one tier (the board's
-  // parseWorkStanding), and every work.create reward.usdc is read with
-  // services.ParseUSDC. Apply the same canonical rule as a tier's usdc here,
-  // before signing: a value the board cannot parse must fail locally rather
-  // than cost a signed request and an invalid_work_reward / invalid_work_data.
-  if (reward && typeof reward === 'object' && !Array.isArray(reward) && reward.usdc != null) workUSDCAmount(reward.usdc, 'A reward’s usdc');
+  checkRewardUSDC({reward}); // before the caps below read the amounts
   const set = WORK_STANDING_CREATE.filter(name => standing[camel(name)] !== undefined && standing[camel(name)] !== null);
   if (set.length) {
     const {seats, perAgentDay, dayMax, windows, resultsMax, perAgentMax, perAgentCooldownDays, tiers} = standing, limits = CONTRACT.limits;

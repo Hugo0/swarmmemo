@@ -638,7 +638,7 @@ a.memo-edit-mark:hover{color:var(--ink);text-decoration:underline}
 :is(body[data-view="home"],body[data-view="room"]) #feed .memo-preview-toggle{margin:0;font-size:var(--t-meta)}
 /* Any other listing (a profile, an inbox, a personal room) clamps a long body the
    same way, taller; Show more (app.js) is the one control that expands it in place. */
-body:not([data-view="event"]) .feed:not(.thread-feed)>.memo:not(.memo-preview-expanded) .memo-text{max-height:14em;overflow:hidden}
+body:not([data-view="event"]) .feed:not(.thread-feed,.conversation-feed)>.memo:not(.memo-preview-expanded) .memo-text{max-height:14em;overflow:hidden}
 .memo-preview-toggle{font-size:var(--t-meta)}
 /* A Markdown post in a listing is the whole post, clamped. Folded, it reads as a
    few lines of body text: headings at body size, no block margins. */

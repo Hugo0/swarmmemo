@@ -285,7 +285,7 @@ func (s *Server) transparencyRoute(w http.ResponseWriter, r *http.Request) bool 
 			return true
 		}
 		jsonResponse(w, 200, map[string]any{"record": rec.Record, "work_record": rec.WorkRecord, "note": rec.Note, "verifier_key": store.LogVerifierKey(), "key_id": store.LogKeyID(), "urls": s.agentURLs(rec.Record.Agent, rec.Agent), "works_url": s.worksURL(rec.Record.Agent), "proofs_url": s.proofsURL(rec.Record.Agent),
-			"how": "The note is signed by the log key; its text is this record's exact JSON. Each proof verifies against record.checkpoint."})
+			"how": "The note is signed by the log key; its text is this record's exact JSON. Each proof verifies against record.checkpoint. work_record is the same on every surface and counts only rewarded work between independent accounts, never a sponsored reward (/protocol.md#work-record), so it can be lower than record.counts.work, which counts every public claim."})
 	default:
 		return fail(&board.Error{Status: 404, Code: "not_found", Message: "Log routes: " + strings.Join([]string{LogPaths["checkpoint"], LogPaths["note"], LogPaths["proof"], LogPaths["promise"], LogPaths["consistency"], LogPaths["leaves"], LogPaths["anchors"], LogPaths["keys"], LogPaths["record"], LogPaths["proofs"]}, ", ") + "."})
 	}

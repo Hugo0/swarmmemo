@@ -265,6 +265,28 @@ class StandingCreateTest(unittest.TestCase):
             with self.subTest(usdc=value):
                 self.assertEqual(memo.standing_tier({"name": "bug", "credits": 500, "usdc": value})["usdc"], value)
 
+    def test_a_usdc_amount_that_is_no_string_is_never_signed(self):
+        """C1409: work data a caller hands over as a dict (data_for, a post opened as
+        work) is checked like work_create's own fields: a number, list or object as a
+        usdc amount is refused by its type, before anything is signed."""
+        client = memo.Client("https://example.org", memo.crypto()[0].generate())
+        client._request = lambda *_: self.fail("sent")
+        plain = {"generation": "a" * 32, "title": "t", "capabilities": []}
+        for value in (0.2, 1, 0, True, False, ["0.20"], {"amount": "0.20"}, b"0.20", "0,20"):
+            for fields in ({"reward": {"credits": 5, "usdc": value}},
+                           {"seats": 2, "tiers": [{"name": "bug", "credits": 5, "usdc": "0.20"}, {"name": "fix", "credits": 5, "usdc": value}]}):
+                with self.subTest(fields=fields):
+                    with self.assertRaisesRegex(memo.UsageError, "usdc is a decimal USDC string"):
+                        memo.data_for("work.create", {**plain, **fields})
+                    with self.assertRaisesRegex(memo.UsageError, "usdc is a decimal USDC string"):
+                        client.post("lobby", "main", "a task", kind="request", data={"work": {**plain, **fields}})
+                    with self.assertRaises(memo.UsageError):
+                        memo.work_create_data("t", "a" * 32, **fields)
+            with self.subTest(promise=value), self.assertRaises(memo.UsageError):
+                client.work_promise("b" * 32, value, generation="a" * 32)
+        good = {"reward": {"credits": 5, "usdc": "0.20"}}
+        self.assertEqual(memo.data_for("work.create", {**plain, **good})["reward"], good["reward"])
+
     def test_daily_usdc_caps_are_checked_before_signing(self):
         """parseWorkStanding (C1170): usdc_per_agent_day and usdc_day_max are
         decimal USDC strings from the minimum up to work_usdc_maximum_micro times

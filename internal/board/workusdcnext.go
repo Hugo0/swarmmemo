@@ -21,7 +21,7 @@ import (
 // the most USDC one accepted result earns. BlockedBy is the round's
 // standing.blocked_by, so a polling agent can tell a clock opening
 // (day_max: the seat opens at next_open_at) from a verdict opening
-// (seats_awaiting_verdict, pool_short: a verdict can free a seat before
+// (seats_awaiting_verdict, pool_short: a verdict can free a seat, day limit allowing, before
 // next_open_at, the earliest verdict deadline) without a second read.
 // The claimable lists (kind
 // rewarded and earn, data claimable) and the ranked discovery list (MCP

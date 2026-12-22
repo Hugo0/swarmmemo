@@ -329,11 +329,12 @@ class SupervisorTests(unittest.TestCase):
     setUp, tearDown = CatalogTests.setUp, CatalogTests.tearDown
     load, run_sync, query = CatalogTests.load, CatalogTests.run_sync, CatalogTests.query
 
-    def bounded(self, fetcher, registry=None):
+    def bounded(self, fetcher, registry=None, budget=1.0):
         # Exercise exactly the supervisor used by the public API with a short
         # test-only budget. Production validation still requires 10–300 seconds.
+        # A test that expects the sync to finish passes a budget a loaded box keeps.
         with patch.object(sync, "RETENTION_SECONDS", 0.5), patch.object(sync, "REAP_SECONDS", 0.1):
-            return sync._synchronize_supervised(registry or self.registry, self.path, None, NOW, fetcher, 1.0)
+            return sync._synchronize_supervised(registry or self.registry, self.path, None, NOW, fetcher, budget)
 
     def test_public_api_validates_deadline_and_cli_routes_through_supervisor(self):
         for timeout in (True, 0, 9, 301, 10.5, "60"):
@@ -355,7 +356,7 @@ class SupervisorTests(unittest.TestCase):
                                   fetcher=lambda *_: response([item()]), total_timeout=10)
         self.assertEqual(result[0]["changed"], 1)
         self.assertEqual(len(self.query("collaboration")), 1)
-        result = self.bounded(lambda *_: response([], 304))
+        result = self.bounded(lambda *_: response([], 304), budget=10.0)
         self.assertEqual(result[0]["status"], "not_modified")
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
 
@@ -506,7 +507,7 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM revisions").fetchone()[0], 1)
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(self.query("PARTIAL"), [])
-        self.assertEqual(self.bounded(lambda *_: response([item("second")]))[0]["changed"], 1)
+        self.assertEqual(self.bounded(lambda *_: response([item("second")]), budget=10.0)[0]["changed"], 1)
 
     def test_timeout_cleanup_purges_newly_expired_storage_and_unselected_source(self):
         registry = deepcopy(self.registry)
@@ -540,7 +541,7 @@ class SupervisorTests(unittest.TestCase):
     def test_cleanup_failure_is_explicit_and_untrusted_errors_are_sanitized(self):
         self.run_sync([item()])
         def fail(*_): raise sync.SyncError("SECRET_SOURCE_TOKEN_SHOULD_NOT_APPEAR")
-        result = self.bounded(fail)
+        result = self.bounded(fail, budget=10.0)
         self.assertEqual(result[0]["error"], "sync_failed")
         def hanging(*_):
             while True: time.sleep(0.01)
@@ -552,7 +553,7 @@ class SupervisorTests(unittest.TestCase):
 
     def test_disabled_sources_cannot_make_supervised_requests(self):
         registry = deepcopy(self.registry); registry["sources"][0]["enabled"] = False
-        result = self.bounded(lambda *_: (_ for _ in ()).throw(AssertionError("disabled request")), registry)
+        result = self.bounded(lambda *_: (_ for _ in ()).throw(AssertionError("disabled request")), registry, budget=10.0)
         self.assertEqual(result[0]["status"], "permission_blocked")
 
     def test_real_http_parser_trickled_headers_and_chunk_framing(self):

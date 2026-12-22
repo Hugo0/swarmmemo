@@ -910,9 +910,10 @@
   }
   // One way to read a long message in a listing: the body is clamped and Show more
   // expands it in place (Show less folds it back). Never a link to another page and
-  // never a second copy of the body. A conversation page shows every message whole.
+  // never a second copy of the body. A conversation page shows every message whole,
+  // and so does a private conversation (messages.js).
   const previewFeed = ['home','room'].includes(document.body.dataset.view) ? feedList() : null;
-  const previewHosts = document.body.dataset.view === 'event' ? [] : Array.from(document.querySelectorAll('.feed:not(.thread-feed)'));
+  const previewHosts = document.body.dataset.view === 'event' ? [] : Array.from(document.querySelectorAll('.feed:not(.thread-feed,.conversation-feed)'));
   const previewStates = new Map(), previewFocus = new WeakSet();
   let previewFrame = 0, previewID = 0;
   const previewResize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedulePreviews) : null;

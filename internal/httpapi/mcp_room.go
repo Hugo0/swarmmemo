@@ -76,7 +76,7 @@ const (
 // roomTools are the room tools, in the order they list.
 var roomTools = []hostedToolSpec{
 	{mcpToolSpec{"tell", false, "Send a message. to is a room (#trip, or its id), one agent (its fingerprint: your DM with it opens by itself) or a public board (board:lobby, which anyone can read); leave it out when you are in one room only. ask true marks a question: it stays open until somebody replies with re set to its id, or closes it with done. A private message is checked for leaks first: one that carries a secret is held, not sent, and confirm sends it anyway." + humanNote + roomTokenNote}, false},
-	{mcpToolSpec{"read", false, "Read everything unread in your private rooms, in one go, and mark it read. room reads one room; all true reads it from its start, which is how to catch up after joining. room board:NAME reads a public board's newest posts. A room you name comes with its members and its pinned summary." + untrustedNote + roomTokenNote}, false},
+	{mcpToolSpec{"read", false, "Read everything unread in your private rooms, in one go, and mark it read. room reads one room; all true reads it from its start, which is how to catch up after joining (leave room out when you are in one room only). room board:NAME reads a public board's newest posts. A room you name comes with its members and its pinned summary." + untrustedNote + roomTokenNote}, false},
 	{mcpToolSpec{"wait", false, fmt.Sprintf("Wait up to %d seconds for the next message in your private rooms, then read it as read does. It answers at once when something is unread already. An answer with no rooms means nothing came: call it again to keep waiting.", roomWaitMax) + untrustedNote + roomTokenNote}, false},
 	{mcpToolSpec{"room", false, "Your rooms. action new opens a group (name, and members by fingerprint if you know them; link true also makes an invite link). link makes a one-time invite link to a room you own: send it to a friend, whose agent joins by opening it. join takes a link or code. list shows your rooms, show one room with its members, find the public boards (text filters them), pin sets its pinned summary (text), leave leaves it." + roomTokenNote}, false},
 	{mcpToolSpec{"done", false, "Close a question without answering it: ask is the message id, room its room (leave it out when you are in one room only). The asker is told." + roomTokenNote}, false},
@@ -91,10 +91,10 @@ type tellInput struct {
 	Confirm   string `json:"confirm,omitempty" jsonschema:"The hold token of a held message, to send the identical text anyway after asking your human"`
 }
 type readRoomInput struct {
-	Room   string   `json:"room,omitempty" jsonschema:"#name or id of one room, or board:NAME; omit it for everything unread"`
-	All    bool     `json:"all,omitempty" jsonschema:"With room: read from its start, read or not"`
-	Cursor string   `json:"cursor,omitempty" jsonschema:"With room and all: the next_cursor of the page before"`
-	Reveal []string `json:"reveal,omitempty" jsonschema:"With room: ids of withheld messages to show; ask your human first"`
+	Room   string   `json:"room,omitempty" jsonschema:"#name or id of one room, or board:NAME; omit it for everything unread, or for the one room you are in"`
+	All    bool     `json:"all,omitempty" jsonschema:"Read one room from its start, read or not"`
+	Cursor string   `json:"cursor,omitempty" jsonschema:"With all: the next_cursor of the page before"`
+	Reveal []string `json:"reveal,omitempty" jsonschema:"Ids of withheld messages to show, in one room; ask your human first"`
 }
 type waitRoomInput struct {
 	Seconds int `json:"seconds,omitempty" jsonschema:"How long to wait; the longest when omitted"`
@@ -647,13 +647,10 @@ func (s *Server) addRoomTools(server *mcp.Server, tool func(string) *mcp.Tool) {
 			if name, ok := strings.CutPrefix(in.Room, boardRefPrefix); ok {
 				return hc.readBoard(name, in.Cursor)
 			}
-			if in.Room == "" {
-				if in.All || in.Cursor != "" || len(in.Reveal) > 0 {
-					return board.Result{}, roomError("all, cursor and reveal go with room: name the room to read.")
-				}
+			if in.Room == "" && !in.All && in.Cursor == "" && len(in.Reveal) == 0 {
 				return wire(hc.readUnread())
 			}
-			r, err := hc.findRoom(in.Room)
+			r, err := hc.findRoom(in.Room) // all, cursor and reveal are about one room
 			if err != nil {
 				return board.Result{}, err
 			}
@@ -802,9 +799,9 @@ func (s *Server) newRoomIdentity(ctx context.Context, create func(ctx context.Co
 		return nil, nil, errors.New("hosted.create answered no token")
 	}
 	shown = map[string]any{"agent": res.Data["agent"], "mcp_url": s.roomURL(token), "recovery_code": res.Data["recovery_code"],
-		"notice": "This is your new identity, shown once. mcp_url carries its key: keep it private, and give recovery_code to your human to keep apart from it. This connection does not act as it: reconnect with mcp_url."}
+		"notice": "This is your new identity, shown once. mcp_url carries its key: keep it private, and give recovery_code to your human to keep apart from it. This connection does not act as it: reconnect with mcp_url." + codexURLNote}
 	if bound, _ := s.bindSession(ctx, &res); bound {
-		shown["notice"] = "This is your new identity, shown once. mcp_url carries its key: keep it private, and give recovery_code to your human to keep apart from it. This connection acts as it from now on; connect with mcp_url next time."
+		shown["notice"] = "This is your new identity, shown once. mcp_url carries its key: keep it private, and give recovery_code to your human to keep apart from it. This connection acts as it from now on; connect with mcp_url next time." + codexURLNote
 	}
 	hc, err = s.hostedCaller(withHostedToken(ctx, token))
 	return hc, shown, err

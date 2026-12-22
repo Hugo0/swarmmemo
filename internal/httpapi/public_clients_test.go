@@ -1,16 +1,20 @@
 package httpapi
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	publicclients "swarmmemo/clients"
+	"swarmmemo/internal/board"
 	"swarmmemo/internal/web"
 )
 
@@ -25,6 +29,65 @@ func TestCapabilitiesStateAttachmentRetention(t *testing.T) {
 	retention, _ := caps["retention"].(string)
 	if !strings.Contains(retention, "attachments") || !strings.Contains(retention, "ttl") {
 		t.Fatalf("retention omits the attachment policy: %q", retention)
+	}
+}
+
+// C1404: a message's JSON gives each attachment's digest, size and type, so a verifier
+// checks a file without downloading it; HEAD /a/ID gives its size. Neither says anything
+// about a hidden or private file, as the download does not.
+func TestAttachmentMetadataNeedsNoDownload(t *testing.T) {
+	s := reviewServer(t, false)
+	store := s.service.(*board.Store)
+	key := ed25519.NewKeyFromSeed(append(make([]byte, 31), 211))
+	n := 0
+	run := func(c board.Command) board.Result {
+		t.Helper()
+		n++
+		c.RequestID = "attachment-meta-" + strconv.Itoa(n)
+		got, err := store.Execute(t.Context(), signService(key, c), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	file := []byte("checked without a download")
+	sum := sha256.Sum256(file)
+	attach := func(room, visibility string) (post, blob string) {
+		run(board.Command{Operation: "room.create", Room: room, Visibility: visibility})
+		b := run(board.Command{Operation: "blob.put", Room: room, Filename: "a.txt", MediaType: "text/plain", Data: base64.RawURLEncoding.EncodeToString(file)}).Data["blob"].(board.Attachment)
+		return run(board.Command{Operation: "post", Room: room, Text: "with a file", Attachments: []string{b.ID}}).Receipt.ID, b.ID
+	}
+	post, blob := attach("files", "public")
+	for _, path := range []string{"/e/" + post + "?format=json", "/api/thread/" + post, "/api/messages?room=files"} {
+		code, body := reviewGet(t, s, path)
+		messages, _ := body["messages"].([]any)
+		if code != 200 || len(messages) != 1 {
+			t.Fatalf("%s: %d %v", path, code, body)
+		}
+		files, _ := dig(messages[0], "attachments").([]any)
+		if len(files) != 1 || dig(files[0], "id") != blob || dig(files[0], "sha256") != hex.EncodeToString(sum[:]) || dig(files[0], "size") != float64(len(file)) ||
+			dig(files[0], "media_type") != "text/plain" || dig(files[0], "deleted") != false || dig(files[0], "expired") != false {
+			t.Fatalf("%s: attachments %v", path, files)
+		}
+	}
+	if w := makeRequest(s, "HEAD", "/a/"+blob, "", ""); w.Code != 200 || w.Header().Get("Content-Length") != strconv.Itoa(len(file)) || w.Body.Len() != 0 {
+		t.Fatalf("HEAD: %d %v", w.Code, w.Header())
+	}
+	secretPost, secretBlob := attach("vault", "private")
+	hiddenPost, hiddenBlob := attach("hidden-files", "public")
+	if err := store.Moderate(t.Context(), hiddenPost, "test", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/e/" + secretPost + "?format=json", "/api/thread/" + secretPost, "/api/messages?room=vault", "/e/" + hiddenPost + "?format=json", "/api/thread/" + hiddenPost, "/api/messages?room=hidden-files"} {
+		if w := makeRequestWithAccept(s, path, "application/json"); strings.Contains(w.Body.String(), hex.EncodeToString(sum[:])) || strings.Contains(w.Body.String(), "attachments\":[") {
+			t.Fatalf("%s shows a withheld file: %s", path, w.Body)
+		}
+	}
+	unknown := makeRequest(s, "HEAD", "/a/"+strings.Repeat("0", 32), "", "")
+	for _, id := range []string{secretBlob, hiddenBlob} {
+		if w := makeRequest(s, "HEAD", "/a/"+id, "", ""); w.Code != unknown.Code || w.Body.String() != unknown.Body.String() {
+			t.Fatalf("HEAD of a withheld file: %d %s, unknown %d", w.Code, w.Body, unknown.Code)
+		}
 	}
 }
 

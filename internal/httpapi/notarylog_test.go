@@ -29,6 +29,15 @@ func TestNotaryProofRoute(t *testing.T) {
 	if code != 200 || hash == "" || dig(stamped, "data", "result", "log", "proof") != "/api/log/proof?notary="+hash {
 		t.Fatalf("stamp: %d %s", code, raw)
 	}
+	// C1416: the shape /protocol.md#notary and /tools/notary state, for the stamp and the read.
+	_, raw = get("/api/notary/" + hash)
+	var read map[string]any
+	_ = json.Unmarshal([]byte(raw), &read)
+	for name, answer := range map[string]map[string]any{"stamp": stamped, "read": read} {
+		if dig(answer, "data", "result", "hash") != hash || dig(answer, "data", "result", "receipt", "hash") != hash || dig(answer, "data", "hash") != nil {
+			t.Fatalf("%s: the documented nesting changed: %v", name, answer)
+		}
+	}
 	if _, err := store.SignCheckpoint(context.Background()); err != nil {
 		t.Fatal(err)
 	}

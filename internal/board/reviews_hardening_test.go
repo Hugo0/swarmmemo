@@ -473,6 +473,16 @@ func TestReviewStampBinding(t *testing.T) {
 	if e := evidenceOf(t, s, loose)["stamp:"+other]; e.State != "verified" || e.Class != "opinion" || e.Detail["note"] != "stamp_not_of_a_cited_fetch" {
 		t.Fatalf("unbound stamp %+v", e)
 	}
+	// C1416: a stamp made with no key belongs to no account, so it is nobody's evidence.
+	dave, keyless := keyFor(88), strings.Repeat("d", 64)
+	register(t, s, dave)
+	if _, err := s.db.Exec("INSERT INTO notary_receipts(hash,time,account) VALUES(?,?,?)", keyless, testTime, "anon:"+strings.Repeat("1", 64)); err != nil {
+		t.Fatal(err)
+	}
+	unowned := run(t, s, reviewPost(t, dave, reviewSubject, map[string]any{"evidence": []string{"stamp:" + keyless}}, "")).Receipt.ID
+	if e := evidenceOf(t, s, unowned)["stamp:"+keyless]; e.State != "failed" || e.Detail["reason"] != "not_your_stamp" {
+		t.Fatalf("keyless stamp %+v", e)
+	}
 	for _, c := range readSubjectData(t, s, reviewSubject)["reviews"].([]ReviewCard) {
 		if c.ID == loose && c.EvidenceClass != "opinion" || c.ID == bound && c.EvidenceClass != "observed" {
 			t.Fatalf("%s class %s", c.ID, c.EvidenceClass)

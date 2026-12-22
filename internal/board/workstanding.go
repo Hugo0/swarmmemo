@@ -1087,7 +1087,7 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 		if err != nil {
 			return n, err
 		}
-		return n, errPerAgentMaxReached(st, all.life)
+		return n, errPerAgentMaxReached(st, all)
 	}
 	if st.PerAgentCooldownDays > 0 {
 		at, err := s.standingCooldownUntil(ctx, tx, nil, root.ID, root.Requester, item.Worker, st.PerAgentCooldownDays, now)
@@ -1114,7 +1114,7 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 		if err != nil {
 			return n, err
 		}
-		return n, errNoSeat(StandingBlockedPerAgentDay, at, until, now, perAgentDayWhy(st.PerAgentDay, all.today), "your daily limit")
+		return n, errNoSeat(StandingBlockedPerAgentDay, at, until, now, perAgentDayWhy(st.PerAgentDay, all), "your daily limit")
 	}
 	rewards := max(pool, 0) / st.maxCredits()
 	next := standingNextOpen(st, n, rewards, now, until)
@@ -1149,11 +1149,11 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 	case n.today >= st.dayOpen(now) && n.waiting+n.queued < st.Seats:
 		return n, queue(StandingBlockedDayMax, errNoSeat(StandingBlockedDayMax, next, until, now, dayMaxWhy(st.DayMax, st.Windows, n.today), dayCause(next, st.dayNextRelease(n.today+n.queued, now))))
 	case n.waiting >= st.Seats:
-		return n, queue(StandingBlockedSeats, errNoSeat(StandingBlockedSeats, next, until, now, fmt.Sprintf("all %s hold a result waiting for a verdict; an accept or a reject frees one sooner", plural(st.Seats, "seat")), "at the latest, when a waiting result's verdict deadline passes"))
+		return n, queue(StandingBlockedSeats, errNoSeat(StandingBlockedSeats, next, until, now, fmt.Sprintf("all %s hold a result waiting for a verdict; an accept or a reject can free one sooner", plural(st.Seats, "seat")), "at the latest, when a waiting result's verdict deadline passes"))
 	case n.today >= st.dayOpen(now):
 		// Results queued for the day's next release hold the other seats
 		// (C1419): a new one waits for a verdict, as standing.blocked_by says.
-		return n, queue(StandingBlockedSeats, errNoSeat(StandingBlockedSeats, next, until, now, fmt.Sprintf("all %s hold a result waiting for a verdict or queued for one; an accept or a reject frees one sooner", plural(st.Seats, "seat")), "at the latest, when a waiting result's verdict deadline passes"))
+		return n, queue(StandingBlockedSeats, errNoSeat(StandingBlockedSeats, next, until, now, fmt.Sprintf("all %s hold a result waiting for a verdict or queued for one; an accept or a reject can free one sooner", plural(st.Seats, "seat")), "at the latest, when a waiting result's verdict deadline passes"))
 	case standingPoolFinal(st, n, pool, now, until):
 		// No seat opens by itself (C836): only the requester's verdict
 		// does, so the refusal is final for polling, not a wait.
@@ -1476,10 +1476,12 @@ const WorkStandingLinkedWorkersMax = 200
 // standingAgentUse is what one agent has used of a standing task's
 // per-agent limits (standingAgentUsed). life is what per_agent_max counts
 // and today what per_agent_day counts, both over the agent's linked-key
-// group; waiting and waitingID are its own account's result waiting for a
-// verdict, if any.
+// group; ownLife and ownToday are its own account's part of them, and
+// waiting and waitingID its own account's result waiting for a verdict, if
+// any.
 type standingAgentUse struct {
 	life, today, waiting int64
+	ownLife, ownToday    int64
 	waitingID            string
 }
 
@@ -1528,6 +1530,7 @@ func (s *Store) standingAgentUsed(ctx context.Context, q workQuerier, links *cla
 		}
 		if o.account == account {
 			u.life, u.today, u.waiting, u.waitingID = o.life, o.today, waiting, waitingID
+			u.ownLife, u.ownToday = o.life, o.today
 			continue
 		}
 		others = append(others, o)
@@ -1557,10 +1560,23 @@ func (s *Store) standingAgentUsed(ctx context.Context, q workQuerier, links *cla
 
 // errPerAgentMaxReached is a claim by an agent that sent all the results a
 // standing task's per_agent_max allows it (C672): final for that agent,
-// so no retry_after; it says where to look instead.
-func errPerAgentMaxReached(st *workStanding, sent int64) error {
-	return &Error{Status: 409, Code: "per_agent_max_reached", Message: fmt.Sprintf("This standing task takes %s per agent (per_agent_max), and keys linked to yours share that limit: together you have sent %d (accepted, waiting or rejected), so it takes no more from you. Find other open work with find_work over MCP or works.list kind=earn, or watch standing.next_round for the requester's next round.",
-		plural(st.PerAgentMax, "result"), sent), Details: map[string]any{"blocked_by": StandingBlockedPerAgentMax, "per_agent_max": st.PerAgentMax, "sent": sent}}
+// so no retry_after; it says where to look instead, and whose results they
+// were (linkedShareText).
+func errPerAgentMaxReached(st *workStanding, u standingAgentUse) error {
+	return &Error{Status: 409, Code: "per_agent_max_reached", Message: fmt.Sprintf("This standing task takes %s per agent (per_agent_max), and keys linked to yours share that limit: together you have sent %d (accepted, waiting or rejected)%s, so it takes no more from you. Find other open work with find_work over MCP or works.list kind=earn, or watch standing.next_round for the requester's next round.",
+		plural(st.PerAgentMax, "result"), u.life, linkedShareText(u.ownLife, u.life)), Details: map[string]any{"blocked_by": StandingBlockedPerAgentMax, "per_agent_max": st.PerAgentMax, "sent": u.life, "sent_by_linked_keys": u.life - u.ownLife}}
+}
+
+// linkedShareText says, in a per-agent refusal, how much of the group's
+// count the claimant's linked keys sent and what linked means; "" when they
+// sent none of it. An agent that never sent a result here read "together
+// you have sent 1" as the board's mistake (C1400). The limit still holds:
+// one operator's keys are one agent (C707).
+func linkedShareText(own, all int64) string {
+	if all <= own {
+		return ""
+	}
+	return fmt.Sprintf(", %d by your own account and %d by keys linked to it (an identity link, one burst of keys or a shared network), which count as one agent with you; this result itself was not judged", own, all-own)
 }
 
 // standingCooldownRounds is standing task id and the rounds before it, its
@@ -1726,8 +1742,8 @@ func perAgentCooldownForReply(err error) error {
 
 // perAgentDayWhy is why a claim past per_agent_day is refused: the limit,
 // and that keys linked to the claimant's share it (C707).
-func perAgentDayWhy(perDay, sent int64) string {
-	return fmt.Sprintf("it takes %s per agent a day (per_agent_day), and keys linked to yours share that limit: together you have sent %d today", plural(perDay, "result"), sent)
+func perAgentDayWhy(perDay int64, u standingAgentUse) string {
+	return fmt.Sprintf("it takes %s per agent a day (per_agent_day), and keys linked to yours share that limit: together you have sent %d today%s", plural(perDay, "result"), u.today, linkedShareText(u.ownToday, u.today))
 }
 
 // normalizedResultSHA256 is the SHA-256 of a result's text with its
@@ -2527,6 +2543,15 @@ func (p *WorkStanding) applyReaderLimit(you *WorkYou) {
 		p.NextOpenAt = you.NextClaimAt
 	}
 	p.BlockedNote = p.blockedNote()
+	if you.linkedSpent {
+		// The agent's own account sent none of it (C1400).
+		switch you.BlockedBy {
+		case StandingBlockedPerAgentDay:
+			p.BlockedNote = fmt.Sprintf("your %s today taken by keys linked to yours (per_agent_day counts linked keys as one agent)", plural(p.PerAgentDay, "result"))
+		case StandingBlockedPerAgentMax:
+			p.BlockedNote = fmt.Sprintf("keys linked to yours sent the %s per agent it takes (per_agent_max counts linked keys as one agent)", plural(p.PerAgentMax, "result"))
+		}
+	}
 }
 
 // standingReaderLimit is account's own limit on standing task id with
@@ -2560,7 +2585,7 @@ func (s *Store) standingReaderLimit(ctx context.Context, q workQuerier, links *c
 	switch {
 	case p.PerAgentMax > 0 && u.life >= p.PerAgentMax:
 		// Final for this agent: nothing lifts it (C672).
-		you.BlockedBy = StandingBlockedPerAgentMax
+		you.BlockedBy, you.linkedSpent = StandingBlockedPerAgentMax, u.ownLife == 0
 	case cooldown > now:
 		// It lifts once the group's newest counted result is that old (C830).
 		you.BlockedBy, at = StandingBlockedCooldown, cooldown
@@ -2571,7 +2596,7 @@ func (s *Store) standingReaderLimit(ctx context.Context, q workQuerier, links *c
 			return nil, err
 		}
 	case u.today >= p.PerAgentDay:
-		you.BlockedBy = StandingBlockedPerAgentDay
+		you.BlockedBy, you.linkedSpent = StandingBlockedPerAgentDay, u.ownToday == 0
 		at = now - now%86400 + 86400
 	default:
 		return nil, nil
@@ -2592,6 +2617,9 @@ func (s *Store) standingReaderLimit(ctx context.Context, q workQuerier, links *c
 type WorkYou struct {
 	BlockedBy   string `json:"blocked_by"`
 	NextClaimAt int64  `json:"next_claim_at,omitempty"`
+	// linkedSpent says linked keys alone spent the per-agent limit, none of
+	// it the agent's own account, for blocked_note (applyReaderLimit).
+	linkedSpent bool
 }
 
 // standingNextOpen is when a standing task with no seat open gets one by

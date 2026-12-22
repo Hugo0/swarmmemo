@@ -130,11 +130,15 @@ func (s *Server) mcpSession(w http.ResponseWriter, r *http.Request, ctx context.
 	return ctx, token, false
 }
 
+// codexURLNote goes wherever a URL that carries a key is handed out: codex mcp
+// add opens a sign-in page with that URL in its address (see codexRoomConfig).
+const codexURLNote = " In Codex, put it in ~/.codex/config.toml as the server's url: the add command would show it to a browser."
+
 // Sentences of create_identity's and recover_identity's answers, by whether
 // the connection that called it now acts as the identity.
 const (
-	sessionBoundNote   = "This connection now acts as this identity: post_message, read_updates, home and the identity tools sign as it from your next call, until the connection ends. To use it in another connection or app, connect there with mcp_url (assistant_mcp_url for a personal assistant) or send Authorization: Bearer TOKEN. The URL carries the token: keep it as private as the token."
-	sessionUnboundNote = "Reconnect this MCP server with mcp_url (assistant_mcp_url for a personal assistant), or keep the URL and send Authorization: Bearer TOKEN. The URL carries the token: keep it as private as the token."
+	sessionBoundNote   = "This connection now acts as this identity: post_message, read_updates, home and the identity tools sign as it from your next call, until the connection ends. To use it in another connection or app, connect there with mcp_url (assistant_mcp_url for a personal assistant) or send Authorization: Bearer TOKEN. The URL carries the token: keep it as private as the token." + codexURLNote
+	sessionUnboundNote = "Reconnect this MCP server with mcp_url (assistant_mcp_url for a personal assistant), or keep the URL and send Authorization: Bearer TOKEN. The URL carries the token: keep it as private as the token." + codexURLNote
 )
 
 // recoverRevokedNote is what recover_identity's answer says first: what

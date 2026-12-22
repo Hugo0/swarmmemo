@@ -689,6 +689,12 @@ test('work, updates, journal, docs, tools and /call helpers send the documented 
   for (const usdc of ['0,20', 'abc', '01.0', '0.1234567', '', ' 0.20', '0.20 ', '.20', '1e-2', '-0.20', '0.001', '1000.01', '2000'])
     assert.throws(() => standingTier({name: 'bug', credits: 500, usdc}), errorCode('invalid_option'), JSON.stringify(usdc));
   for (const usdc of ['0.01', '0.20', '0.123456', '1000']) assert.equal(standingTier({name: 'bug', credits: 500, usdc}).usdc, usdc);
+  // C1409: work data handed over as an object (dataFor, which a post opened as work signs
+  // too) is checked the same way: an amount that is no string is refused by its type.
+  for (const usdc of [0.2, 1, 0, true, ['0.20'], {amount: '0.20'}, '0,20'])
+    for (const fields of [{reward: {credits: 5, usdc}}, {seats: 2, tiers: [{name: 'bug', credits: 5, usdc: '0.20'}, {name: 'fix', credits: 5, usdc}]}])
+      for (const build of [w => dataFor('work.create', w), w => dataFor('post', {work: w})])
+        assert.throws(() => build({generation: 'a'.repeat(32), title: 't', capabilities: [], ...fields}), errorCode('invalid_option'), JSON.stringify(fields));
   // A reward object with a usdc asset is the board's single standing tier
   // (parseWorkStanding), read with services.ParseUSDC. Check it with the same
   // rule before signing, not just the `tiers` array above.

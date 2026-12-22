@@ -527,6 +527,7 @@ def data_for(operation, fields=None, /, **named):
         data[name] = value
     missing = sorted(name for name, field in specs.items() if field["required"] and name not in data)
     if missing: raise UsageError(f"{operation} data needs " + ", ".join(missing))
+    if operation == "work.create": check_reward_usdc(data)
     return data
 
 
@@ -1849,6 +1850,15 @@ def work_usdc_amount(value, what):
     return units
 
 
+def check_reward_usdc(data):
+    """work.create data's USDC amounts, in reward and in each tier: the board reads them with
+    services.ParseUSDC, so a number or an unreadable string is refused here, not signed (C1409)."""
+    tiers = data.get("tiers")
+    for asset, what in [(data.get("reward"), "a reward's usdc"), *((t, "a tier's usdc") for t in (tiers if isinstance(tiers, (list, tuple)) else ()))]:
+        if isinstance(asset, dict) and asset.get("usdc") is not None:
+            work_usdc_amount(asset["usdc"], what)
+
+
 def work_offers_usdc(work, minimum_units=1, *, available=False):
     """Whether a works.list row advertises USDC: a positive reward_usdc that is not void
     (a pending standing result's up_to amount counts: the most it can owe, C1154), or a
@@ -1937,14 +1947,7 @@ def work_create_data(title, generation, capabilities=(), **fields):
     if unknown: raise UsageError("work.create data takes no " + ", ".join(sorted(unknown)))
     data = {"schema": 1, "generation": generation, "title": title, "capabilities": list_of(capabilities)}
     data.update((k, v) for k, v in fields.items() if v is not None and k not in WORK_STANDING_CREATE)
-    # A reward object with a usdc asset is a standing task's one tier (the board's
-    # parseWorkStanding), and every work.create reward.usdc is read with
-    # services.ParseUSDC. Apply the same canonical rule as a tier's usdc here,
-    # before signing: a value the board cannot parse must fail locally rather
-    # than cost a signed request and an invalid_work_reward / invalid_work_data.
-    reward = data.get("reward")
-    if isinstance(reward, dict) and reward.get("usdc") is not None:
-        work_usdc_amount(reward["usdc"], "a reward's usdc")
+    check_reward_usdc(data)  # before the caps below read the amounts
     standing = {k: fields[k] for k in WORK_STANDING_CREATE if fields.get(k) is not None}
     if standing:
         seats = standing.get("seats")
