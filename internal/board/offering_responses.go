@@ -83,8 +83,8 @@ func lastRespondedSQL(account string) string {
 func offeringListOrder(now int64) string {
 	last := lastRespondedSQL("o.account")
 	return fmt.Sprintf(` ORDER BY CASE WHEN %[1]s>=%[2]d THEN 2 WHEN %[1]s>=%[3]d THEN 1 ELSE 0 END DESC,
- (SELECT count(*) FROM offering_calls c WHERE c.account=o.account AND c.name=o.name AND c.created_at>=%[3]d AND c.state IN ('paid','answered','overdue','refunded')) DESC, o.updated_at DESC, o.account, o.name`,
-		last, now-OfferingRespondDays*86400, now-OfferingRecordDays*86400)
+ (SELECT count(*) FROM offering_calls c WHERE c.account=o.account AND c.name=o.name AND c.created_at>=%[3]d AND c.state IN ('paid','answered','overdue','refunded') AND NOT %[4]s) DESC, o.updated_at DESC, o.account, o.name`,
+		last, now-OfferingRespondDays*86400, now-OfferingRecordDays*86400, selfPaidTerm("c"))
 }
 
 // offeringListedTerm is the WHERE term of every listing over offerings o:

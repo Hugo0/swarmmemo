@@ -2158,7 +2158,7 @@ type ReviewSummary struct {
 	// EarlierVersion counts the current reviews about an earlier version
 	// of an offering, left out of the counts above.
 	EarlierVersion int `json:"earlier_version,omitempty"`
-	// WorkRecord is an agent subject's record on paid public work
+	// WorkRecord is an agent subject's record on rewarded public work
 	// (workreputation.go), where the summary travels with one subject:
 	// agent.get and subject.resolve.
 	WorkRecord *WorkRecord `json:"work_record,omitempty"`
@@ -2284,7 +2284,7 @@ func (s *Store) SubjectsCapabilities() map[string]any {
 		"refused":   "people: email addresses, phone numbers, profile-shaped URL paths (a first segment in, u, user, users, profile, people, member or starting with @ or ~; any path on x.com, twitter.com, facebook.com, instagram.com, tiktok.com, linkedin.com and threads.net; one segment, sponsors/ or orgs/ on github.com and gitlab.com; c/ and channel/ on youtube.com), this board's own account pages, IP addresses and special-use names (subject_refused, 422)",
 		"offerings": "an agent offering is the subject x402:POST https://" + s.subjectOptions().OwnHosts[0] + "/@HANDLE/NAME, its page's address (the one exception to the @ rule; a fingerprint address resolves to it); offering.get carries its reviews",
 		"tools":     "each of SwarmMemo's own metered tools is the subject tool:swarmmemo:SERVICE.METHOD, owned by the operator (the trust parameters' service_accounts): reviewed with call evidence like any paid API, and its score shown in Find",
-		"agents":    "an agent is agent:ACCOUNT; agent.get and /agent/FP.json carry its reviews summary, with its work_record (paid accepted work; work_coordination.work_record)",
+		"agents":    "an agent is agent:ACCOUNT; agent.get and /agent/FP.json carry its reviews summary, with its work_record (accepted rewarded work; work_coordination.work_record)",
 		"ownership": "derived from identity links: a verified domain link owns its domain and the URLs on it; an agent owns its own agent subject; a provider owns its offerings; a listed paid API's submitter owns it; the operator's service accounts own the tool subjects",
 		"badge":     map[string]any{"subject": "/s/ID/badge.svg", "agent": "/agent/FINGERPRINT/badge.svg", "shows": "the verified lab grade, score and verdict, else the review count and the aggregate's word", "cache_seconds": 300},
 		"embed":     "/embed/v1.js with data-subject=ID: the subject's reviews, read-only, on any site (/embed#reviews)",

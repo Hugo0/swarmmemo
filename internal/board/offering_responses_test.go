@@ -164,3 +164,24 @@ func TestOfferingListingDropsQuietProviders(t *testing.T) {
 		t.Fatalf("capabilities %v", caps)
 	}
 }
+
+// TestOfferingListOrderSkipsSelfPaidCalls: the paid-call tie-breaker counts
+// no call the provider paid from its own wallet, so self-paying cannot lift
+// an offering in discovery (C1411).
+func TestOfferingListOrderSkipsSelfPaidCalls(t *testing.T) {
+	s := offeringStore(t, &fakeFacilitator{})
+	now := int64(testTime)
+	accounts := map[string]string{}
+	for i, h := range []string{"self-two", "real-two"} {
+		key := keyFor(byte(205 + i))
+		provider(t, s, key, h)
+		publish(t, s, key, listing("oracle", nil))
+		accounts[h] = accountOf(t, s, key)
+	}
+	seedCall(t, s, accounts["self-two"], "paid", offeringWallet, now-600, now+600, 0, 0)
+	seedCall(t, s, accounts["self-two"], "refunded", offeringWallet, now-500, now+600, 0, now-400)
+	seedCall(t, s, accounts["real-two"], "paid", topupPayer, now-600, now+600, 0, 0)
+	if got := listedNames(t, s); fmt.Sprint(got) != "[real-two self-two]" {
+		t.Fatalf("listed %v", got)
+	}
+}

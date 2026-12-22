@@ -559,6 +559,8 @@ func TestPublicDataNOAAStation(t *testing.T) {
 	eq(t, "newest first", at(d, "days", 0, "date"), "2026-04-14")
 }
 
+const seaIceFirst = "1978-10-26"
+
 func TestPublicDataSeaIce(t *testing.T) {
 	v := newPDEnv(t, false)
 	_, d := v.mustFetch(t, "sea_ice_extent", `{"date":"2026-07-10"}`, unix("2026-07-12"))
@@ -617,8 +619,13 @@ func TestPublicDataSeaIce(t *testing.T) {
 	}
 
 	item, d = v.mustFetch(t, "sea_ice_extent", `{"date":"2026-01-01"}`, unix("2026-07-12"))
-	if d["extent_km2"] != nil || !strings.Contains(d["note"].(string), "2026-01-01") || item["as_of"] != nil {
+	if d["extent_km2"] != nil || d["n_years"] != nil || !strings.Contains(d["note"].(string), "2026-01-01") || item["as_of"] != nil {
 		t.Errorf("a missing day is null with a note and no as_of: %v %v", d, item["as_of"])
+	}
+	// C1416: a day after today is refused before the charge, and the
+	// refusal names the range.
+	if _, _, err := services.PublicDataParseForTest("fetch", json.RawMessage(`{"dataset":"sea_ice_extent","params":{"date":"2026-07-13"}}`), unix("2026-07-12")); code(err) != "invalid_service_data" || !strings.Contains(pdRefusal(err), seaIceFirst) {
+		t.Errorf("future date: %v", err)
 	}
 	// An older day asked for is the headline and the as_of (agent 661f9f11).
 	item, d = v.mustFetch(t, "sea_ice_extent", `{"date":"2025-07-10"}`, unix("2026-07-12"))
@@ -872,6 +879,18 @@ func TestPublicDataCongressAndFEC(t *testing.T) {
 	eq(t, "harris id", d["candidate_id"], "P00009423")
 	eq(t, "harris name", d["candidate_name"], "HARRIS, KAMALA")
 	near(t, "harris receipts", d["receipts"], 1175189365.41)
+
+	// C1417: Congress.gov reads sort=updateDate+desc ('+' as a space); a
+	// literal '+' (%2B) is ignored and the scan reads an older slice.
+	if urls, _ := v.fakes["api.congress.gov"].seen(); len(urls) == 0 {
+		t.Error("congress: no upstream request seen")
+	} else {
+		for _, u := range urls {
+			if !strings.Contains(u, "sort=updateDate+desc") || strings.Contains(u, "%2B") {
+				t.Errorf("congress sort must encode as updateDate+desc: %s", u)
+			}
+		}
+	}
 
 	// The key travels only in the X-Api-Key header.
 	for _, h := range []string{"api.congress.gov", "api.open.fec.gov"} {
@@ -1705,6 +1724,11 @@ func TestPublicDataNowcasts(t *testing.T) {
 		t.Errorf("statement %v", q3["source_statement"])
 	}
 	near(t, "q4", q4["latest_value"], 2.592)
+	// C1413: source_url is one URL an agent can fetch; the data files are
+	// listed apart.
+	eq(t, "q3 source_url", q3["source_url"], "https://www.newyorkfed.org/research/policy/nowcast")
+	eq(t, "q3 data_urls", q3["data_urls"], []any{"https://www.newyorkfed.org/medialibrary/Research/Interactives/Data/NowCast/data/2026Q3.csv"})
+	eq(t, "gdpnow has no data_urls", at(g, "data_urls"), nil)
 	if len(d["nowcasts"].([]any)) != 3 {
 		t.Errorf("Q2 (advance print out) is not a nowcast: %v", d["nowcasts"])
 	}
@@ -1732,6 +1756,20 @@ func TestPublicDataNowcasts(t *testing.T) {
 	eq(t, "aug actual date", at(aug, "series", "CPI", "mom_actual_date"), "2026-09-11")
 	if at(aug, "series", "PCE", "yoy_actual") != nil {
 		t.Error("PCE's print is not out yet")
+	}
+	// C1423: the row fields carry the headline, CPI year over year.
+	near(t, "cleveland latest_value", sep["latest_value"], 3.569)
+	if sep["previous_value"] == nil || sep["previous_value"] != at(cpi, "yoy_previous") || sep["previous_as_of"] != at(cpi, "yoy_previous_as_of") {
+		t.Errorf("cleveland previous: %v %v, CPI %v", sep["previous_value"], sep["previous_as_of"], cpi)
+	}
+	eq(t, "cleveland source_url", sep["source_url"], "https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting")
+	eq(t, "cleveland data_urls", sep["data_urls"], []any{
+		"https://www.clevelandfed.org/-/media/files/webcharts/inflationnowcasting/nowcast_month.json",
+		"https://www.clevelandfed.org/-/media/files/webcharts/inflationnowcasting/nowcast_year.json"})
+	for _, n := range d["nowcasts"].([]any) {
+		if u, _ := n.(map[string]any)["source_url"].(string); strings.ContainsAny(u, " ;(") {
+			t.Errorf("source_url must be one URL: %q", u)
+		}
 	}
 
 	// Without the FRED key the previous GDPNow value is null, and says why.
@@ -1850,6 +1888,11 @@ func TestPublicDataParamValidation(t *testing.T) {
 		`{"dataset":"sea_ice_extent","params":{"date":20260701}}`,
 		`{"dataset":"sea_ice_extent","params":{"start_date":"2026-07-02","end_date":"2026-07-01"}}`,
 		`{"dataset":"sea_ice_extent","params":{"limit":0}}`,
+		// C1416: a day after today or before the file starts is refused, uncharged.
+		`{"dataset":"sea_ice_extent","params":{"date":"2026-09-30"}}`,
+		`{"dataset":"sea_ice_extent","params":{"date":"1978-10-25"}}`,
+		`{"dataset":"sea_ice_extent","params":{"start_date":"2026-10-01"}}`,
+		`{"dataset":"sea_ice_extent","params":{"end_date":"1970-12-31"}}`,
 		`{"dataset":"sea_ice_extent","params":{"limit":1201}}`,
 		`{"dataset":"sea_ice_extent","params":{"limit":"5.0"}}`, // quoted digits are taken (a /call/ query field); anything else quoted is not
 		`{"dataset":"sea_ice_extent","params":{"limit":1.5}}`,
@@ -1873,6 +1916,7 @@ func TestPublicDataParamValidation(t *testing.T) {
 		`{"dataset":"fec_candidate_totals","params":{"candidate":"Crockett","cycle":2025}}`,
 		`{"dataset":"crypto_spot_price","params":{"coin_id":"bit coin"}}`,
 		`{"dataset":"crypto_spot_price","params":{"coin_id":"bitcoin","vs_currency":"u"}}`,
+		`{"dataset":"crypto_spot_price","params":{"coin_id":"bitcoin","vs_currency":"zzz"}}`,
 		`{"dataset":"fred_series","params":{"series_id":"SP500"}}`,
 		`{"dataset":"fred_series","params":{"series_id":"GDPC1","units":"sqrt"}}`,
 		`{"dataset":"cb_policy_rates","params":{"bank":"Central Bank of Narnia"}}`,

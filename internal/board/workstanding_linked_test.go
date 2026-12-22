@@ -121,3 +121,49 @@ func TestWorkStandingLinkedKeysShareLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// C1418 (bug 712d1017): a per-agent refusal reports what the whole
+// linked-key group sent, not the partial sum standingAgentUsed stops at
+// once both limits are reached. Two keys sent two results each before they
+// were linked to a third; the third's refusal says four.
+func TestWorkStandingLinkedRefusalCountsTheGroup(t *testing.T) {
+	s := rewardStore(t)
+	owner, w1, w2, w3 := keyFor(164), keyFor(165), keyFor(166), keyFor(167)
+	mintCredit(t, s, keyID(owner), allowance.Paid, 10000)
+	ttl := int64(20 * 86400)
+	send := func(id string, k ed25519.PrivateKey, n int) {
+		t.Helper()
+		for range n {
+			r, c := standingClaim(t, s, k, id, nil)
+			run(t, s, c)
+			run(t, s, workCommand(s, owner, Command{Operation: "work.accept", MessageID: r, Amount: 1}))
+		}
+	}
+	claim := func(id string) *Error {
+		t.Helper()
+		_, c := standingClaim(t, s, w3, id, nil)
+		_, err := s.Execute(testContext, c, "test-origin")
+		var e *Error
+		if !errors.As(err, &e) || e.Status != 409 {
+			t.Fatalf("want a 409, got %v", err)
+		}
+		return e
+	}
+	capped := rewardRequest(t, s, owner, "lobby")
+	run(t, s, standingCreate(s, owner, capped, map[string]any{"seats": 6, "reward": 100, "per_agent_day": 2, "day_max": 20, "per_agent_max": 2}, ttl))
+	daily := rewardRequest(t, s, owner, "lobby")
+	run(t, s, standingCreate(s, owner, daily, map[string]any{"seats": 6, "reward": 100, "per_agent_day": 2, "day_max": 20}, ttl))
+	for _, id := range []string{capped, daily} {
+		send(id, w1, 2)
+		send(id, w2, 2)
+	}
+	storeBurst(t, s, "", w1, w2, w3)
+
+	e := claim(capped)
+	if d, _ := e.Details.(map[string]any); e.Code != "per_agent_max_reached" || d["sent"] != int64(4) || !strings.Contains(e.Message, "together you have sent 4 ") {
+		t.Fatalf("per_agent_max refusal %s %q %#v", e.Code, e.Message, e.Details)
+	}
+	if e = claim(daily); e.Code != "seat_limit" || !strings.Contains(e.Message, "together you have sent 4 today") {
+		t.Fatalf("per_agent_day refusal %s %q", e.Code, e.Message)
+	}
+}

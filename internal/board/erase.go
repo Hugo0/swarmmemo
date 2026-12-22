@@ -122,7 +122,10 @@ const eraseAuditOps = "'identity.link','identity.unlink','identity.witness','age
 
 // EraseObligations lists what keeps an account from being erased: open work
 // it claimed or posted, held credits, and rewards, review fees or USDC
-// payouts still in flight. Erasure must not dodge a fee or a clawback.
+// payouts still in flight, and offering calls paid or in payment and not
+// yet answered, a settled payment the operator has yet to reconcile
+// ('unknown', ResolveOffering) among them (C1412). Erasure must not dodge a
+// fee or a clawback.
 func EraseObligations(ctx context.Context, tx *sql.Tx, account string) ([]string, error) {
 	checks := []struct{ what, query string }{
 		{"work it claimed and has not finished", "SELECT count(*) FROM works WHERE worker IN " + eraseOwn + " AND state IN ('claimed','submitted')"},
@@ -131,7 +134,7 @@ func EraseObligations(ctx context.Context, tx *sql.Tx, account string) ([]string
 		{"work rewards in flight", "SELECT count(*) FROM work_rewards WHERE (requester IN " + eraseOwn + " OR worker IN " + eraseOwn + ") AND state IN ('held','pending')"},
 		{"review fees in flight", "SELECT count(*) FROM work_review_fees WHERE (requester IN " + eraseOwn + " OR worker IN " + eraseOwn + ") AND state IN ('held','pending')"},
 		{"USDC payouts in flight", "SELECT count(*) FROM work_usdc WHERE (requester IN " + eraseOwn + " OR worker IN " + eraseOwn + ") AND state IN ('promised','payable')"},
-		{"offering calls paid or in payment and not yet answered", "SELECT count(*) FROM offering_calls WHERE account IN " + eraseOwn + " AND state IN ('verifying','authorized','settling','paid','overdue')"},
+		{"offering calls paid or in payment and not yet answered", "SELECT count(*) FROM offering_calls WHERE account IN " + eraseOwn + " AND state IN ('verifying','authorized','settling','unknown','paid','overdue')"},
 	}
 	var out []string
 	for _, c := range checks {

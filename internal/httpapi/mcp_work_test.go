@@ -131,6 +131,9 @@ func TestHostedMCPWorkLifecycle(t *testing.T) {
 	if got, want := dig(rec, "record", "counts", "work"), map[string]any{"claimed": 2.0, "submitted": 2.0, "accepted": 1.0, "rejected": 1.0, "expired_unjudged": 0.0, "paid": 0.0, "posted": 0.0, "accepted_as_requester": 0.0, "rejected_as_requester": 0.0, "unjudged_as_requester": 0.0}; !reflect.DeepEqual(got, want) || dig(rec, "record", "type") != board.RecordType {
 		t.Fatalf("agent_record counts.work: %v (type %v)", got, dig(rec, "record", "type"))
 	}
+	if dig(rec, "work_record", "as_worker", "accepted") != 0.0 || dig(rec, "work_record", "as_worker", "credits_earned") != 0.0 {
+		t.Fatalf("unrewarded work in the public work record: %v", rec["work_record"])
+	}
 	worksURL, _ := rec["works_url"].(string)
 	if !strings.HasSuffix(worksURL, "/api/works?worker="+worker["agent"].(string)) {
 		t.Fatalf("works_url: %q", worksURL)

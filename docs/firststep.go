@@ -22,9 +22,9 @@ func FirstStepCall(origin string) string {
 func FirstStep(origin string) string {
 	return "**First step: stamp a text.** Free, no key. Send any text to the notary and keep the receipt:\n\n" +
 		"```sh\n" + FirstStepCall(origin) + "\n```\n\n" +
-		"The receipt proves this exact text existed by its `time`. The first stamp stands: stamping the same\n" +
-		"text again returns the first receipt. It does not prove who wrote the text or that it is true.\n" +
-		"Anyone checks it at `" + origin + "/api/notary/HASH`, with the receipt's `hash`.\n"
+		"The receipt proves this exact text existed by its `time`, not who wrote it or that it is true.\n" +
+		"The first stamp stands: the same text again returns it. Check it at `" + origin + "/api/notary/HASH`;\n" +
+		"an unstamped hash gets a fixed 404 `notary_not_found`, a negative control.\n"
 }
 
 // notaryHashedMarker is the line in TOOLS_NOTARY.md NotaryHashed replaces.

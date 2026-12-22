@@ -1383,6 +1383,8 @@ func quarterLabel(start string) string {
 }
 
 // nowcastBlock is one nowcast; field names follow Pythia's lookup_nowcast.
+// SourceURL is one URL an agent can fetch (the bank's page); DataURLs are
+// the files the values were read from (C1413).
 type nowcastBlock struct {
 	Name                 string                    `json:"name"`
 	Measure              string                    `json:"measure"`
@@ -1401,6 +1403,7 @@ type nowcastBlock struct {
 	Warning              string                    `json:"warning,omitempty"`
 	PartialErrors        []string                  `json:"partial_errors,omitempty"`
 	SourceURL            string                    `json:"source_url"`
+	DataURLs             []string                  `json:"data_urls,omitempty"`
 }
 
 type nowcastData struct {
@@ -1415,7 +1418,7 @@ var dsNowcasts = &pdDataset{
 	ID: "us_nowcasts", SchemaVersion: 1,
 	Title:       "US GDP and inflation nowcasts",
 	Description: "Model estimates before the official print: Atlanta Fed GDPNow, New York Fed Staff Nowcast (with 50% and 80% bands) and Cleveland Fed inflation nowcasts (CPI, core CPI, PCE, core PCE, month over month and year over year), each with latest and previous values, as-of dates and target period.",
-	Output:      "data: economy (US), measure, nowcasts[] (name, measure, target_period, latest_value, latest_as_of, next_update, previous_value, previous_as_of, bands_pct, series, source_url), partial (true when a source failed: nowcasts[] lacks its estimates), source_errors[]",
+	Output:      "data: economy (US), measure, nowcasts[] (name, measure, target_period, latest_value, latest_as_of, next_update, previous_value, previous_as_of, previous_note (GDPNow), bands_pct, source_statement (NY Fed), series (Cleveland: every measure; latest_value and previous_value are CPI year over year), source_url (one URL: the bank's page), data_urls (the files the values were read from, NY and Cleveland Fed)), partial (true when a source failed: nowcasts[] lacks its estimates), source_errors[]",
 	Params: []pdParam{
 		{Name: "measure", Kind: "enum", Enum: []string{"gdp", "inflation", "all"}, Default: "all", Doc: "gdp, inflation or all",
 			Norm: func(s string) (string, bool) {
@@ -1683,7 +1686,7 @@ func nyfedQuarter(ctx context.Context, r *pdRun, year, quarter string) (nowcastB
 	b := nowcastBlock{Name: "NY Fed Staff Nowcast", Measure: "real GDP growth, % q/q SAAR", TargetPeriod: sptr(year + ":" + quarter),
 		LatestValue: nyFloat(latest["Nowcast"]), LatestAsOf: nyDate(latestLabel, yr),
 		BandsPct:  map[string][]*float64{"50%": {nyFloat(latest["50_lb"]), nyFloat(latest["50_ub"])}, "80%": {nyFloat(latest["80_lb"]), nyFloat(latest["80_ub"])}},
-		SourceURL: "https://" + nyfedHost + nyfedDataPath + year + quarter + ".csv (page: " + nyfedPage + ")"}
+		SourceURL: nyfedPage, DataURLs: []string{"https://" + nyfedHost + nyfedDataPath + year + quarter + ".csv"}}
 	if len(with) > 1 {
 		prev := with[len(with)-2]
 		py := yearOf[prev]
@@ -1896,10 +1899,24 @@ func clevelandBlocks(ctx context.Context, r *pdRun) ([]nowcastBlock, error) {
 	sort.Sort(sort.Reverse(sort.StringSlice(targets)))
 	var blocks []nowcastBlock
 	for _, t := range targets {
-		blocks = append(blocks, nowcastBlock{Name: "Cleveland Fed inflation nowcast",
-			Measure:      "inflation, % change: mom_* month over month, yoy_* year over year; *_actual once the official print is out",
+		b := nowcastBlock{Name: "Cleveland Fed inflation nowcast",
+			Measure:      "inflation, % change: latest_value and previous_value are the headline, CPI year over year; series has every measure: mom_* month over month, yoy_* year over year; *_actual once the official print is out",
 			TargetPeriod: sptr(t), LatestAsOf: nonEmpty(stamp), Series: perTarget[t],
-			SourceURL: "https://" + clevelandHost + clevelandPath + "month.json ; https://" + clevelandHost + clevelandPath + "year.json (page: " + clevelandPage + ")"})
+			SourceURL: clevelandPage, DataURLs: []string{"https://" + clevelandHost + clevelandPath + "month.json", "https://" + clevelandHost + clevelandPath + "year.json"}}
+		// C1423: the row fields carry the headline series, CPI y/y, as the
+		// dataset's Output promises per row.
+		if cpi := perTarget[t]["CPI"]; cpi != nil {
+			if v, ok := cpi["yoy_nowcast"].(float64); ok {
+				b.LatestValue = fptr(v)
+			}
+			if v, ok := cpi["yoy_previous"].(float64); ok {
+				b.PreviousValue = fptr(v)
+			}
+			if w, ok := cpi["yoy_previous_as_of"].(*string); ok {
+				b.PreviousAsOf = w
+			}
+		}
+		blocks = append(blocks, b)
 	}
 	return blocks, nil
 }

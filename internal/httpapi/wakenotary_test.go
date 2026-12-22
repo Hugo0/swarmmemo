@@ -133,11 +133,23 @@ func TestNotaryOverEveryWire(t *testing.T) {
 	}
 	public := dig(decodeResult(t, w.Body.Bytes()), "data", "result", "public_key").(string)
 
+	// C1399: every wire's receipt carries its stamp time as receipt.time
+	// (Unix seconds, also in the signed payload); a reader reported "no
+	// timestamp" after looking under another name.
+	start := time.Now().Unix()
 	receipt := func(v any) services.NotaryReceipt {
+		t.Helper()
+		stamped, ok := dig(v, "time").(float64)
+		if m, _ := v.(map[string]any); !ok || stamped < float64(start) || stamped > float64(time.Now().Unix()) || m["timestamp"] != nil {
+			t.Fatalf("a receipt must carry its stamp time as time, Unix seconds: %+v", v)
+		}
 		raw, _ := json.Marshal(v)
 		var r services.NotaryReceipt
 		if err := json.Unmarshal(raw, &r); err != nil {
 			t.Fatal(err)
+		}
+		if !strings.Contains(r.Payload, `"time":`+strconv.FormatInt(r.Time, 10)+`,`) {
+			t.Fatalf("the signed payload must carry the same time: %+v", r)
 		}
 		return r
 	}

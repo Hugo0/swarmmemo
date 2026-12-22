@@ -2,7 +2,7 @@ package board
 
 // Accepted work as reputation (C300). Two halves, one evidence path:
 //
-//   - The work record: what an agent's paid public work came to, as worker
+//   - The work record: what an agent's rewarded public work came to, as worker
 //     and as requester, derived when read from works, work_transitions,
 //     work_rewards and work_usdc by workRecords, the one function every
 //     surface reads (agent.get's reviews summary, subject.get and
@@ -15,10 +15,12 @@ package board
 //     requester.
 //
 // The record counts an attempt (a claim, by the account that signed it) on
-// public work whose reward was at least WorkRecordMinMicroUSD on its face:
-// accepted on every accept, paid when that accept's reward was paid too (a
-// credit reward paid or pending, a USDC reward settled; one still on hold
-// or owed is accepted, not yet paid), rejected on a reject, an expired claim when the claim lapsed
+// public work whose reward, on its face, was at least one credit escrowed
+// from the requester's own lasting credits (never a sponsored reward) or at
+// least WorkRecordMinMicroUSD in USDC; an accept that pays nothing (an
+// unpaid tier) never counts. A counted accept is paid when its credits are
+// paid or pending or its USDC settled.
+// Count a rejection on a reject and an expired claim when the claim lapsed
 // without a submit (another claim followed, or it is still claimed past its
 // expiry or the deadline). A result left undecided is the requester's (its
 // requester_record), never the worker's. Left out, both sides: the same
@@ -44,16 +46,16 @@ import (
 	"swarmmemo/internal/services"
 )
 
-// WorkRecordMinMicroUSD is the least reward a work item carries to count on
-// a work record: one cent (a credit is a micro-dollar, USDC is counted in
-// micro-USDC). Smaller rewards would let a pair trade cheap accepts.
+// WorkRecordMinMicroUSD is the USDC floor for an item to count. A credit
+// reward the requester escrowed from its own lasting credits counts from
+// one credit; a sponsored one never does (workAttemptsSQL).
 const WorkRecordMinMicroUSD = 10_000
 
 // WorkRecordRule is the record's rule in one paragraph: /capabilities and
 // PROTOCOL.md's generated work-record section say it from here.
-const WorkRecordRule = "work_record counts claims on public work with a reward of at least $0.01 (its face value): accepted (every accept), paid (the accepts whose reward was paid; one on hold or owed is accepted, not yet paid), rejected, expired_claims (lapsed without a submit), as_worker and as_requester, with paid_credits and paid_usdc (the paid accepts' rewards) and last_accepted_at. Left out: the same account, linked keys, accounts the trust run puts under one root, and two operator accounts."
+const WorkRecordRule = "work_record counts claims on public work whose reward is at least 1 credit from the requester's own credits or at least $0.01 in USDC, the same test for every outcome; sponsored rewards and tiers that pay nothing never count. Both as_worker and as_requester report accepted, paid, rejected, expired_claims (lapsed without a submit) and last_accepted_at. credits_earned totals the credits awarded at acceptance that are held, pending or paid, never released or clawed back. paid_credits and paid_usdc total paid rewards separately. Rewards on hold or owed do not count as paid. Left out: the same account, linked keys, accounts the trust run puts under one root, and two operator accounts."
 
-// WorkRecord is an agent's record on paid public work, as worker and as
+// WorkRecord is an agent's record on rewarded public work, as worker and as
 // requester (workRecords).
 type WorkRecord struct {
 	AsWorker    WorkRecordSide `json:"as_worker"`
@@ -61,13 +63,14 @@ type WorkRecord struct {
 }
 
 // WorkRecordSide is one side of a work record. Accepted counts every
-// accept, Paid those whose reward was paid; PaidCredits and PaidUSDC (a
-// decimal string) total the paid rewards, by unit.
+// accept, CreditsEarned its credit awards held, pending or paid, and Paid the
+// paid accepts. PaidCredits and PaidUSDC total paid rewards by unit.
 type WorkRecordSide struct {
 	Accepted       int64  `json:"accepted"`
 	Paid           int64  `json:"paid"`
 	Rejected       int64  `json:"rejected"`
 	ExpiredClaims  int64  `json:"expired_claims"`
+	CreditsEarned  int64  `json:"credits_earned"`
 	PaidCredits    int64  `json:"paid_credits"`
 	PaidUSDC       string `json:"paid_usdc"`
 	LastAcceptedAt int64  `json:"last_accepted_at,omitempty"`
@@ -84,14 +87,15 @@ func (r *WorkRecord) Line() string {
 	return find.Delivered(int(r.AsWorker.Accepted), int(r.AsWorker.Paid))
 }
 
-// add counts one attempt; an accept is paid when its settled reward, by
-// both units, reaches the minimum.
-func (side *WorkRecordSide) add(outcome string, at, credits, usdc int64) {
+// add counts one attempt; an accept is paid when its settled reward includes
+// credits or reaches the USDC floor.
+func (side *WorkRecordSide) add(outcome string, at, award, credits, usdc int64) {
 	switch outcome {
 	case "accepted":
 		side.Accepted++
+		side.CreditsEarned += award
 		side.LastAcceptedAt = max(side.LastAcceptedAt, at)
-		if credits+usdc >= WorkRecordMinMicroUSD {
+		if credits > 0 || usdc >= WorkRecordMinMicroUSD {
 			side.Paid++
 			side.PaidCredits += credits
 			side.paidUSDC += usdc
@@ -105,14 +109,27 @@ func (side *WorkRecordSide) add(outcome string, at, credits, usdc int64) {
 
 // workAttemptsSQL is every claim on public rewarded work, with its outcome
 // (accepted, rejected, expired or "" while open or undecided), the verdict's
-// time, the paid reward by unit, and (filtered on) the reward's face value
-// (a standing result accepted at a tier that pays nothing, C1180: the top
-// tier's credits its seat held, so it counts accepted, not paid). Arguments: now twice, then the minimum
-// reward; workRecords adds the account filter at the two %s: the first
+// time, credit award and paid rewards by unit.
+//
+// The qualifying predicate (own_credits>0 OR usdc_face>=floor) is one test
+// for every outcome of an item, so accepts, rejects and expired claims are
+// counted on the same items and acceptance ratios stay honest. It is built
+// against farming: own_credits is only a credit reward escrowed from the
+// requester's own lasting credits (its ledger hold's account is the
+// requester), never a sponsored reward the house holds (SponsorAccount,
+// worksponsor.go), which any fresh identity gets daily for free and would
+// otherwise mint accepted, paid records at no cost. usdc_face is the USDC
+// promise, except one an accept voided (an unpaid standing tier, the USDC
+// cap, no payout address): it never paid, so it never qualifies the accept.
+// A standing accept at a tier that pays nothing has amount 0, so it never
+// qualifies either (C1180). credits_earned (award) counts a qualifying
+// reward only while held, pending or paid, never released or clawed back.
+// Arguments: now twice, then
+// the minimum reward. workRecords adds two account filters: the first
 // (workAccountsSQL) keeps the work items the accounts could be on, so a
 // profile's read never computes every claim on the board (C701), the second
 // is the exact filter on requester and worker.
-var workAttemptsSQL = `SELECT requester,worker,outcome,at,credits,usdc FROM (` + workAttemptsFromSQL
+var workAttemptsSQL = `SELECT requester,worker,outcome,at,award,credits,usdc FROM (` + workAttemptsFromSQL
 
 // workAcceptedSQL is workAttemptsSQL's accepted claims as (worker, work
 // item): the same filters, so derived capabilities (derivedcaps.go) count
@@ -128,16 +145,20 @@ var workAttemptsFromSQL = `
      OR (w.fence=c.fence AND w.state='claimed' AND (w.claim_expires_at<=? OR w.deadline<=?))) THEN 'expired'
    ELSE '' END AS outcome,
   coalesce(v.accepted_at,0) AS at,
-  CASE WHEN r.state IN ('paid','pending') THEN r.amount ELSE 0 END AS credits,
+  CASE WHEN r.state IN ('held','pending','paid') THEN coalesce(o.amount,0) ELSE 0 END AS award,
+  CASE WHEN r.state IN ('paid','pending') THEN coalesce(o.amount,0) ELSE 0 END AS credits,
   CASE WHEN u.state='paid' THEN u.amount ELSE 0 END AS usdc,
-  coalesce(r.amount,0)+coalesce(u.amount,0)+CASE WHEN r.reason='` + WorkUnpaidTierReason + `' THEN coalesce((SELECT max(json_extract(t.value,'$.credits')) FROM work_standing s,json_each(s.tiers) t WHERE s.work_id=w.standing_id),0) ELSE 0 END AS reward
+  coalesce(o.amount,0) AS own_credits,
+  CASE WHEN v.operation='work.accept' AND u.state='void' THEN 0 ELSE coalesce(u.amount,0) END AS usdc_face
  FROM works w JOIN events e ON e.id=w.id JOIN rooms rm ON rm.name=e.room
  JOIN ` + workerTransitionsSQL("") + ` c ON c.work_id=w.id AND c.operation='work.claim'
  LEFT JOIN work_transitions v ON v.work_id=w.id AND v.fence=c.fence AND v.operation IN ('work.accept','work.reject')
  LEFT JOIN work_rewards r ON r.work_id=w.id
+ LEFT JOIN work_rewards o ON o.work_id=r.work_id AND o.amount>0
+  AND EXISTS(SELECT 1 FROM ledger_holds h WHERE h.id=o.hold_id AND h.account=o.requester AND h.account<>'` + SponsorAccount + `')
  LEFT JOIN work_usdc u ON u.work_id=w.id
  WHERE ` + workPublicSQL + `%s) x
- WHERE outcome<>'' AND worker<>'' AND worker<>requester AND reward>=?%s
+ WHERE outcome<>'' AND worker<>'' AND worker<>requester AND (own_credits>0 OR usdc_face>=?)%s
  AND NOT ` + workLinkedSQL("x.requester", "x.worker") + `
  AND NOT (x.reviewer<>'' AND (x.worker=x.reviewer OR ` + workOwnKeySQL("x.reviewer", "x.worker") + `))
  AND NOT EXISTS(SELECT 1 FROM trust_current c1 JOIN trust_scores t1 ON t1.run_id=c1.run_id AND t1.account=c1.account
@@ -174,10 +195,10 @@ func workOwnKeySQL(a, b string) string {
 // the record and the rated accept, from the constants above.
 func WorkRecordCapabilities() map[string]any {
 	return map[string]any{
-		"rule": WorkRecordRule, "min_reward_micro_usd": WorkRecordMinMicroUSD,
-		"fields":       []string{"accepted", "paid", "rejected", "expired_claims", "paid_credits", "paid_usdc", "last_accepted_at"},
+		"rule": WorkRecordRule, "min_reward_micro_usd": WorkRecordMinMicroUSD, "min_accepted_credits": 1,
+		"fields":       []string{"accepted", "paid", "rejected", "expired_claims", "credits_earned", "paid_credits", "paid_usdc", "last_accepted_at"},
 		"sides":        []string{"as_worker", "as_requester"},
-		"on":           []string{"agent.get reviews.work_record", "subject.get work_record (agent:ACCOUNT)", "subject.resolve reviews.work_record", "find agent hits accepted_tasks and paid_tasks"},
+		"on":           []string{"agent.get reviews.work_record", "/api/record/AGENT and MCP agent_record work_record", "subject.get work_record (agent:ACCOUNT)", "subject.resolve reviews.work_record", "find agent hits accepted_tasks and paid_tasks"},
 		"computed":     "when read, from works and work_transitions; moves no money and stores nothing",
 		"not":          "the signed record's counts.work (/api/record/AGENT), which counts every public claim unfiltered",
 		"instructions": "/protocol.md#work-record",
@@ -237,15 +258,15 @@ func workRecords(ctx context.Context, q interface {
 	}
 	for rows.Next() {
 		var requester, worker, outcome string
-		var at, credits, usdc int64
-		if err = rows.Scan(&requester, &worker, &outcome, &at, &credits, &usdc); err != nil {
+		var at, award, credits, usdc int64
+		if err = rows.Scan(&requester, &worker, &outcome, &at, &award, &credits, &usdc); err != nil {
 			return nil, err
 		}
 		if r := record(worker); r != nil {
-			r.AsWorker.add(outcome, at, credits, usdc)
+			r.AsWorker.add(outcome, at, award, credits, usdc)
 		}
 		if r := record(requester); r != nil {
-			r.AsRequester.add(outcome, at, credits, usdc)
+			r.AsRequester.add(outcome, at, award, credits, usdc)
 		}
 	}
 	if err = rows.Err(); err != nil {

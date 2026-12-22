@@ -11,7 +11,7 @@ import (
 // requester honours a published "a valid negative result is accepted but
 // unpaid" without rejecting valid work. Only after a first tier that pays,
 // never with usdc; accepting at it moves no credits and no USDC, leaves no
-// reject mark, and counts as accepted for results_max and the work record.
+// reject mark, and counts as accepted for results_max only.
 func TestWorkStandingUnpaidTier(t *testing.T) {
 	s := rewardStore(t)
 	owner, w1, w2, w3 := keyFor(190), keyFor(191), keyFor(192), keyFor(193)
@@ -81,7 +81,7 @@ func TestWorkStandingUnpaidTier(t *testing.T) {
 		t.Fatalf("unpaid result: %+v %+v", w, w.Reward)
 	}
 	// No reject mark: the last verdict is the accept, and the worker's
-	// record counts it accepted, not paid and not rejected.
+	// public work record leaves the zero tier out.
 	history := run(t, s, Command{Operation: "work.history", MessageID: r1}).Data["transitions"].([]WorkTransition)
 	if last := history[len(history)-1]; last.Operation != "work.accept" {
 		t.Fatalf("history: %+v", history)
@@ -90,7 +90,7 @@ func TestWorkStandingUnpaidTier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := records[keyID(w1)]; r == nil || r.AsWorker.Accepted != 1 || r.AsWorker.Paid != 0 || r.AsWorker.Rejected != 0 || r.AsWorker.PaidCredits != 0 {
+	if r := records[keyID(w1)]; r == nil || r.AsWorker != (WorkRecordSide{PaidUSDC: "0"}) {
 		t.Fatalf("worker record %+v", r)
 	}
 	// The root's accepted results list it with its tier, and no money.

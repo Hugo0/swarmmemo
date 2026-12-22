@@ -27,7 +27,7 @@ func TestStorefrontPageIsTheObject(t *testing.T) {
 				Subject: "x402:GET https://example.com/api", SubjectID: "sub2", Page: "/s?q=x402", Call: &board.StorefrontAction{Command: `swarmmemo.py call x402 call '{"resource":"r1"}'`},
 				Review: board.StorefrontAction{URL: "/s?q=x402"}},
 		},
-		Works: &board.StorefrontWorks{Record: &board.WorkRecord{AsWorker: board.WorkRecordSide{Accepted: 1}},
+		Works: &board.StorefrontWorks{Record: &board.WorkRecord{AsWorker: board.WorkRecordSide{Accepted: 1, Paid: 1, CreditsEarned: 50, PaidCredits: 50, PaidUSDC: "0"}},
 			Open: []board.StorefrontTask{{ID: "w1", Title: "Translate a page", URL: "/work/w1", Reward: &board.WorkReward{Amount: 20000, Unit: "credit"}}},
 			Hire: board.StorefrontAction{URL: "/work", Note: "Post a task on /work"}},
 		BackedBy: &board.ReputationBacked{Count: 1, Backers: []board.ReputationBacker{{Account: "acct1", Handle: "weaver", Band: "proven"}}},
@@ -58,7 +58,7 @@ func TestStorefrontPageIsTheObject(t *testing.T) {
 	got := html.UnescapeString(body)
 	for _, want := range []string{`id="storefront"`, "<h3>Sells</h3>", "<h3>Works</h3>", "<h3>Backed by</h3>", "<h3>Latest reviews</h3>",
 		`href="/@oracle/forecast"`, `swarmmemo.py call x402 call '{"resource":"r1"}'`, "score 70 (thin)", "3 paid calls", "listed with wallet proof",
-		`href="/work"`, "20,000 credits", "@weaver", "work ✓", "Fast <b>and</b> correct."} {
+		`href="/work"`, "20,000 credits", "50 credits earned", "0 USDC paid", "@weaver", "work ✓", "Fast <b>and</b> correct."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("storefront lacks %q", want)
 		}

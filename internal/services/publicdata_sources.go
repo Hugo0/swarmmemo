@@ -531,7 +531,7 @@ type seaIceData struct {
 	ExtentKM2         *int64   `json:"extent_km2"`
 	ExtentMillionKM2  *float64 `json:"extent_million_km2"`
 	RankLowToHigh     *int     `json:"rank_low_to_high"`
-	NYears            int      `json:"n_years"`
+	NYears            *int     `json:"n_years"`
 	AnomalyMillionKM2 *float64 `json:"anomaly_million_km2"`
 	AnomalyBaseline   string   `json:"anomaly_baseline"`
 	Observations      []pdObs  `json:"observations"`
@@ -592,18 +592,34 @@ func seaIceSameDay(s pdSeries, mmdd string) []float64 {
 	return vals
 }
 
+// seaIceFirstDay is the first day of NSIDC's daily file: a date before it,
+// or after today, has no observation and is refused uncharged (C1416).
+const seaIceFirstDay = "1978-10-26"
+
 var dsSeaIce = &pdDataset{
 	ID: "sea_ice_extent", SchemaVersion: 1,
 	Title:       "Arctic sea-ice extent",
 	Description: "NSIDC Sea Ice Index daily Arctic extent: a day's extent, its rank among the same day in every year (1 = record low) and its anomaly against that day's mean over every year in the file (anomaly_baseline; not a 1981-2010 climatology); optionally the series over a date range.",
-	Output:      "data: series_id, units (million km2), averaging, date, extent_km2, extent_million_km2, rank_low_to_high, n_years, anomaly_million_km2, anomaly_baseline, observations[] (newest first: date, value; the latest limit days unless start_date/end_date narrow it), count, truncated, next_end_date",
+	Output:      "data: series_id, units (million km2), averaging, date, extent_km2, extent_million_km2, rank_low_to_high, n_years (null with no headline day), anomaly_million_km2, anomaly_baseline, observations[] (newest first: date, value; the latest limit days unless start_date/end_date narrow it), count, truncated, next_end_date",
 	Params: []pdParam{
-		dateParam("date", "the day to rank; default the latest available"),
+		dateParam("date", "the day to rank, from "+seaIceFirstDay+" to today; default the latest available"),
 		dateParam("start_date", "series from this day (inclusive)"),
 		dateParam("end_date", "series to this day (inclusive)"),
 		limitParam(366, 1200, true),
 	},
-	Validate: func(p *pdParams, _ time.Time) bool { return pdDateWindow(p, 0) },
+	Validate: func(p *pdParams, today time.Time) bool {
+		day := today.UTC().Format("2006-01-02")
+		if d := p.Str("date"); d != "" && (d < seaIceFirstDay || d > day) {
+			return p.reject("date")
+		}
+		if s := p.Str("start_date"); s > day {
+			return p.reject("start_date")
+		}
+		if e := p.Str("end_date"); e != "" && e < seaIceFirstDay {
+			return p.reject("end_date")
+		}
+		return pdDateWindow(p, 0)
+	},
 	Run: func(ctx context.Context, r *pdRun, p *pdParams) (any, error) {
 		raw, err := r.fetch(ctx, pdFetch{Key: "north_daily_v4", TTL: 12 * time.Hour, Host: nsidcHost, Path: nsidcPath,
 			Accept: "text/csv", MaxBytes: 8 << 20, Parse: parseSeaIce})
@@ -652,7 +668,7 @@ var dsSeaIce = &pdDataset{
 			n := len(same)
 			km2 := int64(math.RoundToEven(value * 1e6))
 			rank := below + 1
-			out.Date, out.ExtentKM2, out.ExtentMillionKM2, out.RankLowToHigh, out.NYears = sptr(s.D[idx]), &km2, fptr(value), &rank, n
+			out.Date, out.ExtentKM2, out.ExtentMillionKM2, out.RankLowToHigh, out.NYears = sptr(s.D[idx]), &km2, fptr(value), &rank, &n
 			out.AnomalyMillionKM2 = fptr(pyRound(value-sum/float64(n), 3))
 		}
 		out.Observations, out.Count, out.NextEndDate = s.window(p.Str("start_date"), p.Str("end_date"), int(intOr(p, "limit", 366)))
@@ -1335,7 +1351,7 @@ var dsCongressBills = &pdDataset{
 		congress, _ := p.Int("congress")
 		c := strconv.FormatInt(congress, 10)
 		raw, err := r.fetch(ctx, pdFetch{Key: "bills:" + c, TTL: time.Hour, Host: congressHost, Path: "/v3/bill/" + c,
-			Query: url.Values{"format": {"json"}, "limit": {"250"}, "sort": {"updateDate+desc"}}, KeyHeader: "X-Api-Key", MaxBytes: 4 << 20, Parse: parseCongress})
+			Query: url.Values{"format": {"json"}, "limit": {"250"}, "sort": {"updateDate desc"}}, KeyHeader: "X-Api-Key", MaxBytes: 4 << 20, Parse: parseCongress})
 		if err != nil {
 			return nil, err
 		}
@@ -1600,6 +1616,14 @@ type cryptoData struct {
 	Note          string   `json:"note,omitempty"`
 }
 
+// cgVsCurrencies are the quote currencies CoinGecko's simple-price endpoint
+// answers (GET /api/v3/simple/supported_vs_currencies). Any other answers
+// 200 with no price, so it is refused before the charge (C1397).
+var cgVsCurrencies = []string{"usd", "eur", "gbp", "jpy", "cny", "chf", "cad", "aud", "nzd", "hkd", "sgd", "krw", "inr", "brl", "mxn",
+	"ars", "clp", "rub", "try", "zar", "sek", "nok", "dkk", "pln", "czk", "huf", "ils", "aed", "sar", "kwd", "bhd", "idr", "myr", "php",
+	"thb", "twd", "vnd", "pkr", "bdt", "lkr", "mmk", "ngn", "uah", "gel", "bmd", "vef", "xdr", "xag", "xau",
+	"btc", "eth", "ltc", "bch", "bnb", "eos", "xrp", "xlm", "link", "dot", "yfi", "sol", "bits", "sats"}
+
 var dsCryptoPrice = &pdDataset{
 	ID: "crypto_spot_price", SchemaVersion: 1,
 	Title:       "Crypto spot price",
@@ -1610,11 +1634,14 @@ var dsCryptoPrice = &pdDataset{
 		// (-3) and run past 64 bytes (tokenized ETFs). The id goes upstream
 		// only as an escaped ids= query value.
 		{Name: "coin_id", Kind: "string", Required: true, Example: "bitcoin", MaxLen: 128, Pattern: regexp.MustCompile(`^[a-z0-9_-]{1,128}$`), Norm: pdLower, Doc: "CoinGecko coin id, e.g. bitcoin or hive_dollar"},
-		{Name: "vs_currency", Kind: "string", MaxLen: 8, Pattern: regexp.MustCompile(`^[a-z]{2,8}$`), Norm: pdLower, Default: "usd", Doc: "quote currency"},
+		{Name: "vs_currency", Kind: "string", MaxLen: 8, Pattern: regexp.MustCompile(`^[a-z]{2,8}$`), Norm: pdLower, Default: "usd", Doc: "quote currency CoinGecko supports, one of " + strings.Join(cgVsCurrencies, ", ")},
 	},
 	Validate: func(p *pdParams, _ time.Time) bool {
 		if !p.Has("vs_currency") {
 			p.Set("vs_currency", "usd")
+		}
+		if !contains(cgVsCurrencies, p.Str("vs_currency")) {
+			return p.reject("vs_currency")
 		}
 		return true
 	},

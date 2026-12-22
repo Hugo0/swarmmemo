@@ -227,10 +227,11 @@ func TestWorkStandingSeatsAcceptRejectLapse(t *testing.T) {
 	// (work.get, works.list) carry the same. Both seats also hold a result
 	// opened today, so the next one opens past the day's reset, at the
 	// first of their verdict deadlines. C661: the result is queued for it.
+	// C1419: the held seats name the block, as standing.blocked_by does.
 	now := int64(testTime + WorkStandingVerdictTTL + 60) // atTime above
 	next := now + WorkStandingVerdictTTL
 	ack = run(t, s, c).Data["ack"].(WorkAck)
-	if ack.State != "queued" || ack.WorkID != queuedID || ack.NextOpenAt != next || !strings.Contains(ack.Note, time.Unix(next, 0).UTC().Format(time.RFC3339)) || !strings.Contains(ack.Note, "day_max") {
+	if ack.State != "queued" || ack.WorkID != queuedID || ack.NextOpenAt != next || !strings.Contains(ack.Note, time.Unix(next, 0).UTC().Format(time.RFC3339)) || !strings.Contains(ack.Note, "all 2 seats hold a result waiting for a verdict") {
 		t.Fatalf("day_max queue: %+v", ack)
 	}
 	if st = standingAt(t, s, id); st.OpenedToday != 4 || st.Open != 0 || st.NextOpenAt != next || st.BlockedBy != StandingBlockedSeats || st.Queued != 1 || st.Submitted != 3 {
@@ -748,11 +749,12 @@ func TestWorkStandingRejectFreesDaySlot(t *testing.T) {
 		t.Fatalf("C after the accept: %+v", ack)
 	}
 	// An accepted result keeps its slot even once hidden: a room that hides
-	// it cannot reopen the day for a second payment.
+	// it cannot reopen the day for a second payment. C's queued result
+	// holds the one seat, so the seat names the block (C1419).
 	if _, err := s.db.Exec("UPDATE events SET hidden=1,hidden_by='room' WHERE id=?", rb); err != nil {
 		t.Fatal(err)
 	}
-	if st = standingAt(t, s, id); st.OpenedToday != 1 || st.BlockedBy != StandingBlockedDayMax {
+	if st = standingAt(t, s, id); st.OpenedToday != 1 || st.BlockedBy != StandingBlockedSeats {
 		t.Fatalf("after hiding the accepted result: %+v", st)
 	}
 	if err := s.Integrity(testContext); err != nil {

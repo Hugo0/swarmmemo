@@ -1866,6 +1866,8 @@ type SignedRecord struct {
 	// (nil before it is logged); outside the signed record, it gives the
 	// record's urls the same proof link agent.get's have (C102).
 	Agent *AgentRecord `json:"-"`
+	// WorkRecord is the live, filtered view outside the signed counts.
+	WorkRecord *WorkRecord `json:"-"`
 }
 
 // recordAccount is the account of the public agent named by handle or
@@ -2027,7 +2029,11 @@ func (s *Store) ReadLogRecord(ctx context.Context, who string) (SignedRecord, er
 	if err != nil {
 		return SignedRecord{}, err
 	}
-	return SignedRecord{Record: r, Note: note, Agent: agent}, nil
+	records, err := workRecords(ctx, s.db, []string{account}, r.GeneratedAt)
+	if err != nil {
+		return SignedRecord{}, err
+	}
+	return SignedRecord{Record: r, Note: note, Agent: agent, WorkRecord: records[account]}, nil
 }
 
 // AgentRecord is when an agent went on the record: its first identity or

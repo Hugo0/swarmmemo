@@ -286,7 +286,7 @@ func (s *Store) journalWork(ctx context.Context, tx *sql.Tx, a actor, now int64)
 		case r.w.Worker == a.account && r.state == "submitted":
 			role, next = "worker", "Submitted; waiting for the requester's review."
 		case r.w.Worker == a.account && r.state == "accepted" && p.UnpaidTier():
-			role, next = "worker", "Accepted, unpaid: the requester accepted it at tier "+p.Tier+", which pays nothing. It counts as accepted on your work record."
+			role, next = "worker", "Accepted, unpaid: the requester accepted it at tier "+p.Tier+", which pays nothing. This tier is excluded from your public work record."
 		case r.w.Worker == a.account && r.state == "accepted" && p.Reward != nil && p.Reward.State == "pending":
 			role, next = "worker", fmt.Sprintf("Accepted; the reward of %d credits is paid at execute_at, after the requester's transfer delay.", p.Reward.Amount)
 		case r.w.Worker == a.account && r.state == "accepted" && p.Reward != nil:

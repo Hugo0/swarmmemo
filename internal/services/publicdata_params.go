@@ -215,6 +215,10 @@ func (spec *pdParam) rule() string {
 	case "int":
 		return "is an integer from " + itoa(spec.Min) + " to " + itoa(spec.Max)
 	case "date":
+		if spec.Doc != "" {
+			// The doc carries the range a valid date must fall in (C1416).
+			return "is a date, YYYY-MM-DD: " + spec.Doc
+		}
 		return "is a date, YYYY-MM-DD"
 	case "enum":
 		return "is one of " + strings.Join(spec.Enum, ", ")

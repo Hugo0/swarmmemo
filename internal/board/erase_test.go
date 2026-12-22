@@ -346,6 +346,14 @@ func TestEraseOfferings(t *testing.T) {
 	if _, err := s.OperatorEraseAccount(testContext, a, "req-off", true); err == nil || !strings.Contains(err.Error(), "offering calls") {
 		t.Fatalf("paid call: %v", err)
 	}
+	// A payment that settled but could not be recorded ('unknown', awaiting
+	// ResolveOffering) refuses it too (C1412).
+	if _, err := s.db.Exec("UPDATE offering_calls SET state='unknown',reason='record_failed' WHERE id='call-erase'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OperatorEraseAccount(testContext, a, "req-off", true); err == nil || !strings.Contains(err.Error(), "offering calls") {
+		t.Fatalf("unknown call: %v", err)
+	}
 	if _, err := s.db.Exec("UPDATE offering_calls SET state='answered' WHERE id='call-erase'"); err != nil {
 		t.Fatal(err)
 	}

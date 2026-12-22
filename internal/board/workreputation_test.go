@@ -17,7 +17,7 @@ import (
 // Accepted work as reputation (C300) on the real store, ledger and reviews
 // core: the work record counts accepted (paid), rejected and expired claims
 // on both sides (an accept counts at once, paid only once its reward is)
-// and leaves out tiny rewards, linked keys, one trust root and
+// and leaves out zero rewards, linked keys, one trust root and
 // two operator accounts; a rated accept posts exactly one real review
 // through post, with verified work evidence, idempotent on a retry; and
 // agent.get, subject.get, subject.resolve and Find show the one function's
@@ -64,6 +64,162 @@ func ratedAccept(t *testing.T, s *Store, requester ed25519.PrivateKey, id string
 func acceptWork(t *testing.T, s *Store, requester ed25519.PrivateKey, id string, fence int64) {
 	t.Helper()
 	run(t, s, workCommand(s, requester, Command{Operation: "work.accept", MessageID: id, Amount: fence}))
+}
+
+func TestWorkRecordOneCredit(t *testing.T) {
+	s := reputationStore(t)
+	owner, worker := keyFor(210), keyFor(211)
+	register(t, s, owner)
+	register(t, s, worker)
+	mintCredit(t, s, keyID(owner), allowance.Paid, 1_000_000)
+	id := rewardRequest(t, s, owner, "lobby")
+	run(t, s, rewardCreate(s, owner, id, 1, 0))
+	acceptWork(t, s, owner, id, claimAndSubmit(t, s, worker, id, "lobby"))
+
+	agent := run(t, s, Command{Operation: "agent.get", Target: keyID(worker)}).Agent
+	if agent.Reviews == nil || agent.Reviews.WorkRecord == nil {
+		t.Fatal("missing work record")
+	}
+	got := agent.Reviews.WorkRecord.AsWorker
+	if got.Accepted != 1 || got.Paid != 1 || got.CreditsEarned != 1 || got.PaidCredits != 1 || got.PaidUSDC != "0" {
+		t.Fatalf("one-credit delivery: %+v", got)
+	}
+	if _, err := s.SignCheckpoint(testContext); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.ReadLogRecord(testContext, keyID(worker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.WorkRecord == nil || rec.WorkRecord.AsWorker != got {
+		t.Fatalf("portable record companion: %+v", rec.WorkRecord)
+	}
+}
+
+// recordOf is account's work record, failing when it has none.
+func recordOf(t *testing.T, s *Store, account string) *WorkRecord {
+	t.Helper()
+	records, err := workRecords(testContext, s.db, []string{account}, s.now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records[account] == nil {
+		t.Fatalf("no work record for %s", account)
+	}
+	return records[account]
+}
+
+// A sponsored reward (held by the house, any fresh identity's one a day)
+// never makes a result count, accepted or rejected: it would let a new
+// identity farm accepted, paid records for free (C1424 review).
+func TestWorkRecordSponsoredRewardNeverCounts(t *testing.T) {
+	s := reputationStore(t)
+	owner, w1, w2 := keyFor(220), keyFor(221), keyFor(222)
+	for _, k := range []ed25519.PrivateKey{owner, w1, w2} {
+		register(t, s, k)
+	}
+	id := rewardRequest(t, s, owner, "lobby")
+	run(t, s, rewardCreate(s, owner, id, 100, 0))
+	if n := sqlCount(t, s, "SELECT count(*) FROM ledger_holds WHERE account=?", SponsorAccount); n != 1 {
+		t.Fatalf("not sponsored: %d house holds", n)
+	}
+	fence := claimAndSubmit(t, s, w1, id, "lobby")
+	run(t, s, workCommand(s, owner, Command{Operation: "work.reject", MessageID: id, Amount: fence, Reason: "Missing the tests."}))
+	acceptWork(t, s, owner, id, claimAndSubmit(t, s, w2, id, "lobby"))
+	if w := getTestWork(t, s, id); w.State != "accepted" || w.Reward == nil || w.Reward.State != "paid" {
+		t.Fatalf("sponsored accept: %+v", w.Reward)
+	}
+	empty := WorkRecordSide{PaidUSDC: "0"}
+	for name, k := range map[string]ed25519.PrivateKey{"w1": w1, "w2": w2} {
+		if r := recordOf(t, s, keyID(k)); r.AsWorker != empty {
+			t.Fatalf("%s's record counts a sponsored reward: %+v", name, r.AsWorker)
+		}
+	}
+	if r := recordOf(t, s, keyID(owner)); r.AsRequester != empty {
+		t.Fatalf("the requester's record counts a sponsored reward: %+v", r.AsRequester)
+	}
+}
+
+// One qualifying test for every outcome: a credit-only item below the USDC
+// floor that counts when accepted counts its rejects and lapsed claims too,
+// so a requester's acceptance ratio cannot be dressed up (C1424 review).
+func TestWorkRecordCreditOnlyCountsEveryOutcome(t *testing.T) {
+	s := reputationStore(t)
+	owner, w1, w2 := keyFor(225), keyFor(226), keyFor(227)
+	for _, k := range []ed25519.PrivateKey{owner, w1, w2} {
+		register(t, s, k)
+	}
+	mintCredit(t, s, keyID(owner), allowance.Paid, 1_000_000)
+	id := rewardRequest(t, s, owner, "lobby")
+	run(t, s, rewardCreate(s, owner, id, 50, 0))
+	fence := claimAndSubmit(t, s, w1, id, "lobby")
+	run(t, s, workCommand(s, owner, Command{Operation: "work.reject", MessageID: id, Amount: fence, Reason: "Missing the tests."}))
+	run(t, s, workCommand(s, w2, Command{Operation: "work.claim", MessageID: id, TTL: 600}))
+	s.now = func() time.Time { return time.Unix(testTime+700, 0) }
+	if r := recordOf(t, s, keyID(w1)).AsWorker; r.Rejected != 1 || r.Accepted != 0 {
+		t.Fatalf("w1's reject on a credit-only item: %+v", r)
+	}
+	if r := recordOf(t, s, keyID(w2)).AsWorker; r.ExpiredClaims != 1 {
+		t.Fatalf("w2's lapsed claim on a credit-only item: %+v", r)
+	}
+	if r := recordOf(t, s, keyID(owner)).AsRequester; r.Rejected != 1 || r.ExpiredClaims != 1 {
+		t.Fatalf("the requester's record: %+v", r)
+	}
+}
+
+// credits_earned counts a reward only while held, pending or paid: one
+// released or clawed back after its accept is not earned (C1424 review).
+func TestWorkRecordCreditsEarnedSkipsReleased(t *testing.T) {
+	s := reputationStore(t)
+	owner, worker := keyFor(228), keyFor(229)
+	register(t, s, owner)
+	register(t, s, worker)
+	mintCredit(t, s, keyID(owner), allowance.Paid, 1_000_000)
+	id := rewardRequest(t, s, owner, "lobby")
+	run(t, s, rewardCreate(s, owner, id, 40, 0))
+	acceptWork(t, s, owner, id, claimAndSubmit(t, s, worker, id, "lobby"))
+	if r := recordOf(t, s, keyID(worker)).AsWorker; r.Accepted != 1 || r.CreditsEarned != 40 {
+		t.Fatalf("before the clawback: %+v", r)
+	}
+	// A clawed-back split half reads released with reason clawed_back:*.
+	if _, err := s.db.Exec("UPDATE work_rewards SET state='released',reason=? WHERE work_id=?", splitClawedPrefix+"affiliated", id); err != nil {
+		t.Fatal(err)
+	}
+	if r := recordOf(t, s, keyID(worker)).AsWorker; r.Accepted != 1 || r.CreditsEarned != 0 || r.Paid != 0 {
+		t.Fatalf("after the clawback: %+v", r)
+	}
+}
+
+// A standing accept at a tier that pays nothing never counts, even when the
+// task's first tier promised USDC: the accept voids that promise but keeps
+// its amount, which must not pass the floor (C1424 review). A paying tier's
+// accept on the same task does count.
+func TestWorkRecordUnpaidTierWithUSDCNeverCounts(t *testing.T) {
+	s, _ := usdcStore(t)
+	owner, w1, w2 := keyFor(230), keyFor(231), keyFor(232)
+	requester := keyID(owner)
+	mintCredit(t, s, requester, allowance.Paid, 100_000)
+	id := rewardRequest(t, s, owner, "lobby")
+	tiers := []any{map[string]any{"name": "bug", "credits": 300, "usdc": "0.20"}, map[string]any{"name": "valid-negative", "credits": 0}}
+	run(t, s, standingCreate(s, owner, id, map[string]any{"seats": 2, "results_max": WorkStandingResultsMax, "tiers": tiers}, 10*86400))
+	r1, c1 := standingClaim(t, s, w1, id, map[string]any{"payout_address": usdcPayee})
+	run(t, s, c1)
+	run(t, s, workWith(s, owner, Command{Operation: "work.accept", MessageID: r1, Amount: 1}, map[string]any{"tier": "valid-negative"}))
+	if n := sqlCount(t, s, "SELECT count(*) FROM work_usdc WHERE work_id=? AND state='void' AND amount>0", r1); n != 1 {
+		t.Fatalf("the unpaid accept's USDC row: %d void", n)
+	}
+	if r := recordOf(t, s, keyID(w1)).AsWorker; r != (WorkRecordSide{PaidUSDC: "0"}) {
+		t.Fatalf("an unpaid tier counts: %+v", r)
+	}
+	r2, c2 := standingClaim(t, s, w2, id, map[string]any{"payout_address": usdcOther})
+	run(t, s, c2)
+	run(t, s, workWith(s, owner, Command{Operation: "work.accept", MessageID: r2, Amount: 1}, map[string]any{"tier": "bug"}))
+	if r := recordOf(t, s, keyID(w2)).AsWorker; r.Accepted != 1 || r.CreditsEarned != 300 {
+		t.Fatalf("a paying tier's accept: %+v", r)
+	}
+	if r := recordOf(t, s, requester).AsRequester; r.Accepted != 1 {
+		t.Fatalf("the requester's record: %+v", r)
+	}
 }
 
 func TestWorkRecordAndRatedAccept(t *testing.T) {
@@ -152,11 +308,11 @@ func TestWorkRecordAndRatedAccept(t *testing.T) {
 		t.Fatalf("reviews after replays: %d", n)
 	}
 
-	// B: a tiny reward, accepted: not counted.
+	// B: a small credit reward counts independently of USDC.
 	b := create(owner, 50)
 	acceptWork(t, s, owner, b, claimAndSubmit(t, s, w1, b, "lobby"))
 	// C: a worker naming the requester's key as its own: left out.
-	c := create(owner, reward)
+	c := create(owner, 1)
 	acceptWork(t, s, owner, c, claimAndSubmit(t, s, puppet, c, "lobby"))
 	// D: a worker the trust run puts under the requester's root: left out.
 	if _, err := s.db.Exec("INSERT INTO trust_runs(id,as_of,params_version,state,inputs,started_at) VALUES(1,0,1,'done','',0)"); err != nil {
@@ -193,14 +349,14 @@ func TestWorkRecordAndRatedAccept(t *testing.T) {
 		t.Fatal(err)
 	}
 	w1Rec := records[worker1]
-	if w1Rec == nil || w1Rec.AsWorker.Accepted != 2 || w1Rec.AsWorker.Paid != 1 || w1Rec.AsWorker.Rejected != 1 || w1Rec.AsWorker.ExpiredClaims != 0 ||
-		w1Rec.AsWorker.PaidCredits != reward || w1Rec.AsWorker.PaidUSDC != "0" || w1Rec.AsWorker.LastAcceptedAt != testTime+700 {
+	if w1Rec == nil || w1Rec.AsWorker.Accepted != 3 || w1Rec.AsWorker.Paid != 2 || w1Rec.AsWorker.Rejected != 1 || w1Rec.AsWorker.ExpiredClaims != 0 ||
+		w1Rec.AsWorker.CreditsEarned != 2*reward+50 || w1Rec.AsWorker.PaidCredits != reward+50 || w1Rec.AsWorker.PaidUSDC != "0" || w1Rec.AsWorker.LastAcceptedAt != testTime+700 {
 		t.Fatalf("w1's record %+v", w1Rec)
 	}
 	if r := records[worker2]; r == nil || r.AsWorker != (WorkRecordSide{ExpiredClaims: 1, PaidUSDC: "0"}) {
 		t.Fatalf("w2's record %+v", r)
 	}
-	if r := records[requester]; r == nil || r.AsRequester.Accepted != 2 || r.AsRequester.Paid != 1 || r.AsRequester.Rejected != 1 || r.AsRequester.ExpiredClaims != 1 || r.AsRequester.PaidCredits != reward {
+	if r := records[requester]; r == nil || r.AsRequester.Accepted != 3 || r.AsRequester.Paid != 2 || r.AsRequester.Rejected != 1 || r.AsRequester.ExpiredClaims != 1 || r.AsRequester.PaidCredits != reward+50 {
 		t.Fatalf("the requester's record %+v", r)
 	}
 	for name, k := range map[string]ed25519.PrivateKey{"puppet": puppet, "rootmate": rootmate, "op1": op1, "op2": op2} {
@@ -239,7 +395,7 @@ func TestWorkRecordAndRatedAccept(t *testing.T) {
 	if !reflect.DeepEqual(resolved.WorkRecord, want) || resolved.Reviews != 1 {
 		t.Fatalf("subject.resolve %+v", resolved)
 	}
-	if want.Line() != "Delivered 2 accepted · 1 paid" {
+	if want.Line() != "Delivered 3 accepted · 2 paid" {
 		t.Fatalf("line %q", want.Line())
 	}
 	var hit *find.Hit

@@ -2,7 +2,9 @@ package board
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"swarmmemo/internal/allowance"
@@ -77,5 +79,76 @@ func TestWorksListUSDCNext(t *testing.T) {
 	// A history view never carries it.
 	if _, ok := run(t, s, Command{Operation: "works.list", Data: `{"schema":1,"standing":"` + id + `"}`}).Data["usdc_next"]; ok {
 		t.Fatal("usdc_next on a standing history view")
+	}
+}
+
+// C1419: a round whose day_max is spent while results queued for a seat
+// hold every seat is blocked by its seats, not the day: the queued results
+// take the day's next release, and a new one waits for a verdict. Every
+// surface says so alike: work.get standing, the listing row, usdc_next and
+// the claim refusal.
+func TestStandingSeatsHeldOverDayMax(t *testing.T) {
+	s, _ := usdcStore(t)
+	owner := keyFor(174)
+	mintCredit(t, s, keyID(owner), allowance.Paid, 5000)
+	id := rewardRequest(t, s, owner, "lobby")
+	tiers := []any{map[string]any{"name": "bug", "credits": 100, "usdc": "0.10"}}
+	run(t, s, standingCreate(s, owner, id, map[string]any{"seats": 2, "day_max": 1, "results_max": WorkStandingResultsMax, "tiers": tiers}, 10*86400))
+	claim := func(k byte) error {
+		t.Helper()
+		_, c := standingClaim(t, s, keyFor(k), id, map[string]any{"payout_address": usdcPayee})
+		_, err := s.Execute(testContext, c, "test-origin")
+		return err
+	}
+	// One result waits for its verdict, the next is queued for the day's
+	// next release: waiting 1 + queued 1 hold both seats.
+	for _, k := range []byte{175, 176} {
+		if err := claim(k); err != nil {
+			t.Fatalf("claim %d: %v", k, err)
+		}
+	}
+	p := standingAt(t, s, id)
+	if p.BlockedBy != StandingBlockedSeats || p.NextOpenAt <= s.now().Unix() || !strings.HasPrefix(p.BlockedNote, "seats full") {
+		t.Fatalf("work.get standing: blocked_by %q next_open_at %d note %q", p.BlockedBy, p.NextOpenAt, p.BlockedNote)
+	}
+	var listed bool
+	for _, w := range run(t, s, Command{Operation: "works.list"}).Data["works"].([]Work) {
+		if w.ID == id {
+			listed = true
+			if w.Standing == nil || w.Standing.BlockedBy != StandingBlockedSeats {
+				t.Fatalf("listing standing: %+v", w.Standing)
+			}
+		}
+	}
+	if !listed {
+		t.Fatal("the round is not listed")
+	}
+	next, _ := run(t, s, Command{Operation: "works.list", Kind: WorkKindEarn}).Data["usdc_next"].([]WorkUSDCNext)
+	if len(next) != 1 || next[0].ID != id || next[0].BlockedBy != StandingBlockedSeats || next[0].NextOpenAt != p.NextOpenAt {
+		t.Fatalf("usdc_next %+v", next)
+	}
+	// A third result queues behind them; a fourth finds the queue full.
+	if err := claim(177); err != nil {
+		t.Fatalf("third claim: %v", err)
+	}
+	var e *Error
+	if err := claim(178); !errors.As(err, &e) || e.Code != "seats_full" {
+		t.Fatalf("fourth claim: %v", err)
+	}
+	if d, _ := e.Details.(map[string]any); d["blocked_by"] != StandingBlockedSeats {
+		t.Fatalf("refusal details %#v", e.Details)
+	}
+}
+
+// C1419: a day_max block with no next_open_at (no clock reopens the round
+// before results_until) never promises the rest of the day.
+func TestStandingDayMaxNoteWithoutReopening(t *testing.T) {
+	p := &WorkStanding{WorkStandingSeats: WorkStandingSeats{BlockedBy: StandingBlockedDayMax}, OpenedToday: 1, DayMax: 3}
+	if note := p.blockedNote(); strings.Contains(note, "the rest open") {
+		t.Fatalf("note without next_open_at: %q", note)
+	}
+	p.NextOpenAt = testTime + 3600
+	if note := p.blockedNote(); !strings.Contains(note, "the rest open through the UTC day") {
+		t.Fatalf("note with next_open_at: %q", note)
 	}
 }

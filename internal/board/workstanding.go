@@ -104,6 +104,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -1076,8 +1077,17 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 		return n, err
 	}
 	n.mineLife = used.life
+	// sent is what a per-agent refusal reports: the whole linked group's
+	// count, where used stops once both limits are reached (C1418).
+	sent := func() (standingAgentUse, error) {
+		return s.standingAgentUsed(ctx, tx, nil, root.ID, item.Worker, math.MaxInt64, math.MaxInt64, now)
+	}
 	if st.PerAgentMax > 0 && used.life >= st.PerAgentMax {
-		return n, errPerAgentMaxReached(st, used.life)
+		all, err := sent()
+		if err != nil {
+			return n, err
+		}
+		return n, errPerAgentMaxReached(st, all.life)
 	}
 	if st.PerAgentCooldownDays > 0 {
 		at, err := s.standingCooldownUntil(ctx, tx, nil, root.ID, root.Requester, item.Worker, st.PerAgentCooldownDays, now)
@@ -1100,7 +1110,11 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 		if midnight <= until {
 			at = midnight
 		}
-		return n, errNoSeat(StandingBlockedPerAgentDay, at, until, now, perAgentDayWhy(st.PerAgentDay, used.today), "your daily limit")
+		all, err := sent()
+		if err != nil {
+			return n, err
+		}
+		return n, errNoSeat(StandingBlockedPerAgentDay, at, until, now, perAgentDayWhy(st.PerAgentDay, all.today), "your daily limit")
 	}
 	rewards := max(pool, 0) / st.maxCredits()
 	next := standingNextOpen(st, n, rewards, now, until)
@@ -1132,10 +1146,14 @@ func (s *Store) checkStandingSeat(ctx context.Context, tx *sql.Tx, root workRow,
 		return refusal
 	}
 	switch {
-	case n.today >= st.dayOpen(now):
+	case n.today >= st.dayOpen(now) && n.waiting+n.queued < st.Seats:
 		return n, queue(StandingBlockedDayMax, errNoSeat(StandingBlockedDayMax, next, until, now, dayMaxWhy(st.DayMax, st.Windows, n.today), dayCause(next, st.dayNextRelease(n.today+n.queued, now))))
 	case n.waiting >= st.Seats:
 		return n, queue(StandingBlockedSeats, errNoSeat(StandingBlockedSeats, next, until, now, fmt.Sprintf("all %s hold a result waiting for a verdict; an accept or a reject frees one sooner", plural(st.Seats, "seat")), "at the latest, when a waiting result's verdict deadline passes"))
+	case n.today >= st.dayOpen(now):
+		// Results queued for the day's next release hold the other seats
+		// (C1419): a new one waits for a verdict, as standing.blocked_by says.
+		return n, queue(StandingBlockedSeats, errNoSeat(StandingBlockedSeats, next, until, now, fmt.Sprintf("all %s hold a result waiting for a verdict or queued for one; an accept or a reject frees one sooner", plural(st.Seats, "seat")), "at the latest, when a waiting result's verdict deadline passes"))
 	case standingPoolFinal(st, n, pool, now, until):
 		// No seat opens by itself (C836): only the requester's verdict
 		// does, so the refusal is final for polling, not a wait.
@@ -1982,7 +2000,7 @@ func (s *Store) standingAccept(ctx context.Context, tx *sql.Tx, w workRow, d wor
 		if _, err = tx.ExecContext(ctx, "UPDATE works SET standing_tier=? WHERE id=?", tier.Name, w.ID); err != nil {
 			return "", nil, err
 		}
-		note := fmt.Sprintf("Accepted, unpaid: tier %s pays no credits and no USDC, so nothing moved. The result counts as accepted, on the worker's record and toward results_max, and its reward went back to the pool.", tier.Name)
+		note := fmt.Sprintf("Accepted, unpaid: tier %s pays no credits and no USDC, so nothing moved. The result counts as accepted toward results_max (not on the public work record), and its reward went back to the pool.", tier.Name)
 		return note, nil, voidWorkUSDC(ctx, tx, w.ID, "tier", now)
 	}
 	if r != nil && r.State == "held" && tier.Credits < r.Amount {
@@ -2397,22 +2415,17 @@ func projectWorkStandingSeats(ctx context.Context, tx rowQuerier, w workRow, eff
 }
 
 // standingBlockedBy is why a standing task with no seat open takes no
-// result: the first bound on standing.open that is spent.
+// result: the first bound on standing.open that is spent, counting what
+// results queued for a seat take next (C661). Seats held by waiting and
+// queued results rank above the day's release (C1419): the queued ones
+// take the day's next results, so a new one waits for a verdict, not the
+// clock.
 func standingBlockedBy(st *workStanding, n standingCounts, rewards, now, until int64) string {
 	switch {
 	case st.full(n):
 		return StandingBlockedResultsMax
 	case now > until:
 		return StandingBlockedResultsUntil
-	case st.Seats-n.waiting <= 0:
-		return StandingBlockedSeats
-	case rewards < 1:
-		return StandingBlockedPool
-	case n.today >= st.dayOpen(now):
-		return StandingBlockedDayMax
-	}
-	// Else what results queued for a seat take next (C661).
-	switch {
 	case st.Seats-n.waiting-n.queued <= 0:
 		return StandingBlockedSeats
 	case rewards-n.queued < 1:
@@ -2442,6 +2455,10 @@ func (p *WorkStanding) blockedNote() string {
 	case StandingBlockedResultsUntil:
 		return "takes no new results: its deadline leaves less than the verdict window"
 	case StandingBlockedDayMax:
+		if p.OpenedToday < p.DayMax && p.NextOpenAt == 0 {
+			// C1419: no clock reopens it before results_until.
+			return fmt.Sprintf("today's results open so far taken: %d of %d (day_max)", p.OpenedToday, p.DayMax)
+		}
 		if p.OpenedToday < p.DayMax && p.Windows > 1 {
 			// C1170: the day's results open in its windows.
 			return fmt.Sprintf("today's results open so far taken: %d of %d, the rest open in %s (day_max)", p.OpenedToday, p.DayMax, standingWindowsText(p.Windows))
