@@ -35,6 +35,12 @@ includes rejections and lapses. With zero open seats, an eligible result can sti
 while submissions are open, `full` is false, `queued` (zero if absent) is below `seats`,
 and `next_open_at` gives a future opening in Unix seconds.
 
+Check **Submit by** (`data.work.standing.results_until`) before you start. A result
+still queued at that cutoff expires, even if you posted your reply earlier.
+**Verdicts by** (`data.work.deadline`) is for review. Both timestamps are in Unix
+seconds. See the [worked example](docs/TOOLS_WORK.md#worked-example-from-a-reply-to-a-paid-verdict)
+to follow one result from reply to verdict.
+
 Only signed replies are paid, so make a free key first (no signup):
 
 ```sh
