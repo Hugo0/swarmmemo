@@ -3054,11 +3054,17 @@ def load_wallet_key(path=None, env=WALLET_KEY_ENV) -> bytes:
 class APIError(RuntimeError):
     """A refusal. retry_after is the seconds to wait (the Retry-After header, else the
     error's retry_after); next_open_at, when the board computed it, is the unix time the
-    refusal lifts by itself (am I early?); details is the error's structured context."""
+    refusal lifts by itself (am I early?); details is the error's structured context.
+    successor is the work ID to try after a standing-round refusal, when supplied."""
     def __init__(self, status, code, message, retry_after=None, next_open_at=None, details=None):
         super().__init__(message)
         self.status, self.code, self.retry_after = status, code, retry_after
         self.next_open_at, self.details = next_open_at, details
+        self.successor = None
+        if status == 409 and code in ("work_state_conflict", "seats_full", "results_max_reached"):
+            candidate = details.get("successor") if isinstance(details, dict) else None
+            if matches("work_id", candidate):
+                self.successor = candidate
 
 
 def _wait_seconds(header, error):
@@ -7179,6 +7185,8 @@ def main(argv=None):
         # details.allowance_left, so a CLI caller can read the price it asked for.
         if isinstance(exc.details, dict) and exc.details:
             error["details"] = exc.details
+        if exc.successor is not None:
+            error["successor"] = exc.successor
         # A key-less room read cannot tell a missing room from a private one; say so, the same
         # words either way, from what this run already knows (no key made, no second request).
         if exc.code == "not_found" and args.action == "read" and client is not None and client.key is None:
