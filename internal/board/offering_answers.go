@@ -325,7 +325,7 @@ func (s *Store) offeringAnswer(ctx context.Context, tx *sql.Tx, c Command, a act
 	if err != nil {
 		return Result{}, err
 	}
-	env := answerEnvelope{Body: d.Body, ContentType: d.ContentType, Screen: answerScreen{State: "off"}, Late: call.DueAt > 0 && now > call.DueAt}
+	env := answerEnvelope{Body: d.Body, ContentType: d.ContentType, Screen: answerScreen{State: "off"}, Late: call.DueAt > 0 && now >= call.DueAt}
 	if screens {
 		env.Screen.State = "unscreened"
 		if obs, _ := ctx.Value(answerScreenKey{}).(*answerScreenObservation); obs != nil && obs.data == c.Data {

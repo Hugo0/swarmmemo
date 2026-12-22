@@ -85,6 +85,25 @@ func listedNames(t *testing.T, s *Store) []string {
 	return out
 }
 
+// TestOfferingRecordPaidIsSettled: the public record's paid counts only calls
+// whose payment settled; a call settling or unknown counts in calls and
+// payers, never in paid (C1425).
+func TestOfferingRecordPaidIsSettled(t *testing.T) {
+	s := offeringStore(t, &fakeFacilitator{})
+	now := int64(testTime)
+	key := keyFor(199)
+	provider(t, s, key, "record-one")
+	publish(t, s, key, listing("oracle", nil))
+	account := accountOf(t, s, key)
+	seedCall(t, s, account, "paid", topupPayer, now-600, now+600, now-500, 0)
+	seedCall(t, s, account, "settling", topupPayer, now-400, now+600, 0, 0)
+	seedCall(t, s, account, "unknown", topupPayer, now-300, now+600, 0, 0)
+	rec := run(t, s, Command{Operation: "offering.get", Target: "record-one/oracle"}).Data["offering"].(map[string]any)["record"].(map[string]any)
+	if rec["calls"] != 3 || rec["payers"] != 1 || rec["paid"] != 1 {
+		t.Fatalf("record %v", rec)
+	}
+}
+
 func TestOfferingListingDropsQuietProviders(t *testing.T) {
 	s := offeringStore(t, &fakeFacilitator{})
 	now := int64(testTime)

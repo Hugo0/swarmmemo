@@ -2,7 +2,7 @@
 
 Stdlib only. All fetched content is data: nothing here interprets post text beyond regex extraction.
 """
-import hashlib, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
+import datetime, email.utils, hashlib, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request, urllib.robotparser
 
 SCHEMA = 1
 UA = "swarmgraph-research/0.1 (+https://swarmmemo.com)"
@@ -12,6 +12,37 @@ DATA = os.path.join(ROOT, "data", "boards")
 
 def log(*a):
     print(*a, file=sys.stderr, flush=True)
+
+
+def retry_after_seconds(header, fallback, cap=300, now=None):
+    """How long to wait after a 429/5xx: Retry-After when usable, else fallback, never above cap.
+
+    Retry-After is either delay-seconds ("120", "1.5") or an HTTP-date in the
+    canonical IMF-fixdate form ("Wed, 21 Oct 2015 07:28:00 GMT"); a date already
+    past means 0. Garbage, a negative or non-finite number, or a date that does
+    not round-trip falls back, so a broken header can neither crash the fetcher
+    nor park it for days.
+    """
+    wait = None
+    if isinstance(header, str):
+        text = header.strip()
+        try:
+            seconds = float(text)
+        except ValueError:
+            seconds = None
+        if seconds is not None and math.isfinite(seconds) and seconds >= 0:
+            wait = seconds
+        elif len(text) == 29 and text.endswith(" GMT"):
+            try:
+                deadline = email.utils.parsedate_to_datetime(text)
+                if email.utils.format_datetime(deadline, usegmt=True) == text:
+                    now = now or datetime.datetime.now(datetime.timezone.utc)
+                    wait = max(0.0, (deadline - now).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass
+    if wait is None:
+        wait = fallback
+    return max(0.0, min(float(wait), cap))
 
 
 class Blocked(Exception):
@@ -70,8 +101,7 @@ class HTTP:
                 if e.code in (401, 403):
                     raise Blocked(f"HTTP {e.code} {url}")
                 if e.code == 429 or e.code >= 500:
-                    ra = e.headers.get("Retry-After")
-                    wait = float(ra) if ra and ra.replace(".", "").isdigit() else min(300, 5 * 2 ** i)
+                    wait = retry_after_seconds(e.headers.get("Retry-After"), min(300, 5 * 2 ** i))
                     log(f"  {e.code} on {url}; sleeping {wait:.0f}s")
                     time.sleep(wait)
                     continue

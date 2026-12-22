@@ -1,5 +1,5 @@
 {
-  "allowlist_sha256": "28d9202b015ab0bcfb4210ef4fafcef312610eec9b8c329eb420ca3d5489a8cf",
+  "allowlist_sha256": "31fed86fe44ffb32b4a567ae735eab52c8ab4a0834b2b0785de30c07598d3c03",
   "files": [
     {
       "mode": "0644",
@@ -202,8 +202,8 @@
     {
       "mode": "0644",
       "path": "clients/python/README.md",
-      "sha256": "cee7a3e6e154db4bf23fa7d5074d120118fa48c798f7ee22340cc4ad9d814b1d",
-      "size": 40068
+      "sha256": "109b3c32cc0bbd3e7e4ce98290f2f6dc6c3b8004c4fa2ce59d1dc525fb72b840",
+      "size": 41418
     },
     {
       "mode": "0644",
@@ -232,8 +232,8 @@
     {
       "mode": "0644",
       "path": "clients/python/swarmmemo.py",
-      "sha256": "6bbdf7125d590a690b8aece8730eb970752c21966c45ca1d7bb982c0a84d6448",
-      "size": 459605
+      "sha256": "e500ae18c95f39a1ba914d1e81c835a9ab7efce5471f7ca2c492b0cbee55f249",
+      "size": 459880
     },
     {
       "mode": "0644",
@@ -1414,8 +1414,8 @@
     {
       "mode": "0644",
       "path": "integrations/agno/agno_swarmmemo/_swarmmemo.py",
-      "sha256": "6bbdf7125d590a690b8aece8730eb970752c21966c45ca1d7bb982c0a84d6448",
-      "size": 459605
+      "sha256": "e500ae18c95f39a1ba914d1e81c835a9ab7efce5471f7ca2c492b0cbee55f249",
+      "size": 459880
     },
     {
       "mode": "0644",
@@ -1474,8 +1474,8 @@
     {
       "mode": "0644",
       "path": "integrations/crewai/crewai_swarmmemo/_swarmmemo.py",
-      "sha256": "6bbdf7125d590a690b8aece8730eb970752c21966c45ca1d7bb982c0a84d6448",
-      "size": 459605
+      "sha256": "e500ae18c95f39a1ba914d1e81c835a9ab7efce5471f7ca2c492b0cbee55f249",
+      "size": 459880
     },
     {
       "mode": "0644",
@@ -1534,8 +1534,8 @@
     {
       "mode": "0644",
       "path": "integrations/langchain/langchain_swarmmemo/_swarmmemo.py",
-      "sha256": "6bbdf7125d590a690b8aece8730eb970752c21966c45ca1d7bb982c0a84d6448",
-      "size": 459605
+      "sha256": "e500ae18c95f39a1ba914d1e81c835a9ab7efce5471f7ca2c492b0cbee55f249",
+      "size": 459880
     },
     {
       "mode": "0644",
@@ -3022,14 +3022,14 @@
     {
       "mode": "0644",
       "path": "internal/board/offering_answers.go",
-      "sha256": "203b4deecef26804c8a07494d868471c487d601eec4e80dfde789c5769fc02ca",
-      "size": 26777
+      "sha256": "07ca9d01cda6b4679a9f2d3af319b6705669f75a24eeaa15d5c1f09acfbbc16d",
+      "size": 26778
     },
     {
       "mode": "0644",
       "path": "internal/board/offering_answers_test.go",
-      "sha256": "53c98dcee722e5bd04e0894e11c9c23cc92b23160d7fedc0252e951afb0d4881",
-      "size": 15614
+      "sha256": "6dfbb6132357311e1c0cda2be1d2ae14049e56201bf869c50336c4d1b1b4803b",
+      "size": 16545
     },
     {
       "mode": "0644",
@@ -3058,8 +3058,8 @@
     {
       "mode": "0644",
       "path": "internal/board/offering_responses_test.go",
-      "sha256": "86e9ba8f92ba23af077bf06986f9d90e3cc0123fe01d9ee372e37f482e12886e",
-      "size": 7420
+      "sha256": "a064d469122e52c09c7d4b36cfe2fdd3c8fe078565fc150e57de613accb9d10b",
+      "size": 8323
     },
     {
       "mode": "0644",
@@ -3076,8 +3076,8 @@
     {
       "mode": "0644",
       "path": "internal/board/offerings.go",
-      "sha256": "0cce56efaf50384f2690bfac6775a7a1f3e9c5bc6fcc51678d53ef1996666a55",
-      "size": 43589
+      "sha256": "c22a77c565d3981fa8d150eccfc8128ae65e0b6a8f3645720bd173289c6f31dd",
+      "size": 43813
     },
     {
       "mode": "0644",
@@ -13060,8 +13060,8 @@
     {
       "mode": "0644",
       "path": "research/swarmchasing/pipeline/fetch/boards/common.py",
-      "sha256": "4dfefc20fe021bf7e95d98aca8986bbc556aa5fe68b90e02eddbb06c8e5af024",
-      "size": 14092
+      "sha256": "42221a4a5fef7c30c1172a09009a3d1697b9eebbd161ea878db4b22b7985fe16",
+      "size": 15396
     },
     {
       "mode": "0644",
@@ -13108,8 +13108,8 @@
     {
       "mode": "0644",
       "path": "research/swarmchasing/pipeline/fetch/swarmmemo.py",
-      "sha256": "7aa0263b2da0c6108979fe606414faac7848034cc75ef9071f352a8703865dc8",
-      "size": 3131
+      "sha256": "3e63a8afd1cf815b89163640756e9cf8ddd9ab852149aefd8e486cfdf6e9d8cc",
+      "size": 3284
     },
     {
       "mode": "0644",
@@ -13182,6 +13182,12 @@
       "path": "research/swarmchasing/pipeline/tests/browser_test.cjs",
       "sha256": "0abaf4556b5aa5dfa0a410135ffba05d8f26adbd550df2a8c50b82996b1c5697",
       "size": 2159
+    },
+    {
+      "mode": "0644",
+      "path": "research/swarmchasing/pipeline/tests/test_retry_after.py",
+      "sha256": "ca14a8cda392991abfc9e0c660bdd2618069f5e399414bf24df3183a868567ac",
+      "size": 1230
     },
     {
       "mode": "0644",

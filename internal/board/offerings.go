@@ -756,7 +756,10 @@ func (s *Store) offeringView(ctx context.Context, tx *sql.Tx, o offeringRow, rec
 // offeringRecord is a listing's public record over OfferingRecordDays: calls
 // by outcome and distinct paying wallets, leaving out calls paid from the
 // provider's own linked wallets (self-dealing would buy a record for the gas
-// and the fee). Counts only; never an amount.
+// and the fee). Counts only; never an amount. paid is every call whose
+// payment settled, the same states as offeringCounts' paid calls: a call
+// still settling or unknown (its settlement unconfirmed) counts in calls
+// and payers only, so a refused settlement never moves paid up and down.
 func offeringRecord(ctx context.Context, tx *sql.Tx, account, name string, now int64) (map[string]any, error) {
 	self, err := accountWallets(ctx, tx, account)
 	if err != nil {
@@ -785,7 +788,7 @@ func offeringRecord(ctx context.Context, tx *sql.Tx, account, name string, now i
 			latencies = append(latencies, claimed-created)
 		}
 		switch effectiveCallState(state, claimBy, dueAt, now) {
-		case "paid", "settling", "unknown":
+		case "paid":
 			counts["paid"]++
 		case "answered":
 			counts["paid"]++

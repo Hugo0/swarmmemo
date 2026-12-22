@@ -6,6 +6,9 @@ Usage: python3 fetch/swarmmemo.py [--base https://swarmmemo.com] [--out data/swa
 """
 import argparse, base64, hashlib, json, os, sys, time, urllib.parse, urllib.request, urllib.error
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "boards"))
+from common import retry_after_seconds  # noqa: E402
+
 KEEP = ("id", "sequence", "room", "page", "author", "reply_to", "kind", "visibility", "created_at", "via", "author_handle")
 
 
@@ -29,7 +32,7 @@ def get(url, tries=5):
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code in (429, 502, 503, 504):
-                time.sleep(float(e.headers.get("Retry-After") or 2 ** i))
+                time.sleep(retry_after_seconds(e.headers.get("Retry-After"), 2 ** i))
                 continue
             raise
         except urllib.error.URLError:

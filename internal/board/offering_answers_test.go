@@ -176,6 +176,25 @@ func TestOfferingAnswer(t *testing.T) {
 	}
 }
 
+// TestOfferingAnswerAtDueIsLate: the call is overdue from due_at itself, so
+// an answer at that second is marked late (C1425).
+func TestOfferingAnswerAtDueIsLate(t *testing.T) {
+	s := answerStore(t, nil)
+	key := keyFor(183)
+	provider(t, s, key, "oracle-ten")
+	publish(t, s, key, listing("oracle", map[string]any{"sla": 120}))
+	id, _ := paidCall(t, s, key, nil, "oracle-ten/oracle", 94)
+	due := int64(testTime + 120)
+	s.now = func() time.Time { return time.Unix(due, 0) }
+	if c := callOf(t, run(t, s, signed(key, Command{Operation: "offering.call.get", Target: id, Timestamp: due}))); c["state"] != "overdue" {
+		t.Fatalf("state at due_at %v", c["state"])
+	}
+	c := callOf(t, run(t, s, signed(key, Command{Operation: "offering.answer", Target: id, Data: `{"schema":1,"body":"on the dot"}`, Timestamp: due})))
+	if c["state"] != "answered" || c["answer"].(map[string]any)["late"] != true {
+		t.Fatalf("answer at due_at %v", c)
+	}
+}
+
 func TestOfferingOverdue(t *testing.T) {
 	s := answerStore(t, nil)
 	key := keyFor(183)

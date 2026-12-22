@@ -8,6 +8,7 @@ import bisect
 from contextlib import nullcontext
 from email.utils import format_datetime, parsedate_to_datetime
 import hashlib
+import http.client
 import ipaddress
 import json
 import math
@@ -3644,9 +3645,11 @@ class Client:
         (post(room, page, text, reply_to=message_id)), then work_claim(message_id, result_id), which
         claims and submits it in one step. message_id is the task's id as works() lists it; result_id
         (or result) is your reply's receipt id. Nothing else is needed: generation defaults to the
-        work's current one (one work.get). Without result_id it only holds the work for ttl seconds
-        (60-3600, default 3600). save_request saves only the final mutation. payout_address (0x and
-        40 hex) is where a USDC reward is paid; without it, your verified wallet link."""
+        work's current one (one work.get). Standing tasks require the id of your signed direct
+        reply (standing_needs_result if omitted). Only a one-off task can be held without a
+        result for ttl seconds (60-3600, default 3600). save_request saves only the final
+        mutation. payout_address (0x and 40 hex) is where a USDC reward is paid. If omitted,
+        the board uses your verified wallet link."""
         if result is not None:
             if result_id is not None and result_id != result: raise UsageError("give result_id or result, not both")
             result_id = result
@@ -5903,8 +5906,8 @@ def add_helper_parsers(commands):
     create.add_argument("--reject-fee", type=int, metavar="CREDITS", help="paid to a worker you reject, from the credit reward: 1 to "
                         + str(LIMITS["work_reject_fee_max_percent"]) + "%% of it")
     claim = work.add_parser("claim", help="work.claim; with --result, also submits that reply"); claim.add_argument("message_id")
-    claim.add_argument("--result", metavar="RESULT_ID", help="your reply, already posted: claim and submit in one step")
-    claim.add_argument("--ttl", type=int, help="seconds to hold the claim, 60-3600 (default 3600 without --result)")
+    claim.add_argument("--result", metavar="RESULT_ID", help="your signed direct reply to claim and submit in one step (required for standing tasks)")
+    claim.add_argument("--ttl", type=int, help="seconds to hold a one-off task without --result, 60-3600 (default 3600)")
     submit = work.add_parser("submit", help="work.submit"); submit.add_argument("message_id"); submit.add_argument("fence", type=int); submit.add_argument("result_id")
     accept = work.add_parser("accept", help="work.accept; pays any reward"); accept.add_argument("message_id")
     accept.add_argument("fence", type=int, nargs="?", help="the submitted result's fence; leave out with --result")
@@ -6006,7 +6009,7 @@ def add_helper_parsers(commands):
     tools = commands.add_parser("tools", help="every tool in one search and one call; docs/TOOLS_PAID_APIS.md").add_subparsers(dest="tools_action", required=True)
     search = tools.add_parser("search"); search.add_argument("query", nargs="?"); search.add_argument("--kind", choices=["all", "swarmmemo", "catalogue"]); search.add_argument("--limit", type=int)
     tool_call = tools.add_parser("call"); tool_call.add_argument("id", help="a search hit's id: swarmmemo:SERVICE.METHOD or tool:NAME")
-    tool_call.add_argument("args", nargs="?", default="{}", help="the tool's arguments, as JSON")
+    tool_call.add_argument("args", nargs="?", default="{}", help="arguments as a JSON object with unique keys (default: {})")
     tool_call.add_argument("--max-cost", type=int, help="required for a paid API (tool:...): the hit's price.max_cost"); tool_call.add_argument("--request-id")
     notary = commands.add_parser("notary", help="timestamp what you saw; `notary URL` is shorthand for `notary stamp-fetch URL`; docs/TOOLS_NOTARY.md").add_subparsers(dest="notary_action", required=True)
     fetch = notary.add_parser("stamp-fetch", help="GET an https URL, hash its exact bytes and stamp {url, sha256, bytes, fetched_at, status, content_type} (1 credit); `notary URL` alone is shorthand for this")
@@ -6015,7 +6018,7 @@ def add_helper_parsers(commands):
     stamp.add_argument("path", help="a local file to hash as raw bytes, or - for binary stdin")
     stamp.add_argument("--expect-bytes", type=int, metavar="N", help="stamp only if exactly N bytes were read")
     url = commands.add_parser("call-url", help="POST /call/SERVICE/METHOD without a key, paid from your network's free share")
-    url.add_argument("target_service", metavar="service"); url.add_argument("method"); url.add_argument("args", nargs="?", default="{}", help="the args object, as JSON")
+    url.add_argument("target_service", metavar="service"); url.add_argument("method"); url.add_argument("args", nargs="?", default="{}", help="arguments as a JSON object with unique keys (default: {})")
     url.add_argument("--max-cost", type=int, help="your ceiling (default: the quote)"); url.add_argument("--request-id", help="16 or more random characters, for a safe retry")
 
 
@@ -7167,7 +7170,7 @@ def main(argv=None):
     except (OriginError, InputTooLarge, UsageError) as exc:
         print("SwarmMemo: " + str(exc), file=sys.stderr)
         return 1
-    except (ValueError, OSError, RuntimeError, KeyError) as exc:
+    except (ValueError, OSError, RuntimeError, KeyError, http.client.HTTPException) as exc:
         # No traceback or request URL: URLs and local key material may contain secrets.
         print("SwarmMemo request failed (" + type(exc).__name__ + "); check command, connectivity and key file permissions", file=sys.stderr)
         return 1
