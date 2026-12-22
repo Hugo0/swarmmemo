@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -54,6 +55,15 @@ const (
 	ConversationMemberCost = 128
 )
 
+// ConversationNameMax is the longest name a group may have, in characters.
+const ConversationNameMax = 40
+
+// conversationNameRE is a group's name.
+var conversationNameRE = regexp.MustCompile(fmt.Sprintf(`^[a-z0-9][a-z0-9-]{0,%d}$`, ConversationNameMax-1))
+
+// ValidConversationName reports whether name can be a group's name.
+func ValidConversationName(name string) bool { return conversationNameRE.MatchString(name) }
+
 func conversationNotFound() error { return problem(404, "not_found", "Conversation not found.") }
 
 // dmPair is a DM's pair key: both continuity accounts, in order, hashed,
@@ -65,11 +75,11 @@ func dmPair(a, b string) string {
 	return sha256Hex([]byte("dm/1:" + a + ":" + b))
 }
 
-const conversationRowColumns = "room,kind,pair,sealed,member_epoch,seal_epoch,last_seq,message_count,created_by,created_at,created_key,created_signature,created_payload"
+const conversationRowColumns = "room,kind,pair,sealed,member_epoch,seal_epoch,last_seq,message_count,created_by,created_at,created_key,created_signature,created_payload,name"
 
 func scanConversation(row scanner) (conversationRow, error) {
 	var c conversationRow
-	err := row.Scan(&c.Room, &c.Kind, &c.Pair, &c.Sealed, &c.MemberEpoch, &c.SealEpoch, &c.LastSeq, &c.MessageCount, &c.CreatedBy, &c.CreatedAt, &c.CreatedKey, &c.CreatedSignature, &c.CreatedPayload)
+	err := row.Scan(&c.Room, &c.Kind, &c.Pair, &c.Sealed, &c.MemberEpoch, &c.SealEpoch, &c.LastSeq, &c.MessageCount, &c.CreatedBy, &c.CreatedAt, &c.CreatedKey, &c.CreatedSignature, &c.CreatedPayload, &c.Name)
 	return c, err
 }
 
@@ -119,6 +129,9 @@ type openData struct {
 	Kind    string `json:"kind"`
 	Sealed  bool   `json:"sealed"`
 	Postage int64  `json:"postage"`
+	// Name is a group's name. It is what its members call the room, not an
+	// address: two groups may share one, so a command still names the room.
+	Name string `json:"name,omitempty"`
 }
 
 // openConversation is conversation.open: a group with the proposed room, or
@@ -133,7 +146,10 @@ func (s *Store) openConversation(ctx context.Context, tx *sql.Tx, c Command, a a
 	}
 	var d openData
 	if services.StrictObject([]byte(c.Data), &d) != nil || d.Schema != 1 || (d.Kind != "dm" && d.Kind != "group") {
-		return Result{}, problem(400, "invalid_conversation", `data is {"schema":1,"kind":"dm"|"group","sealed":false,"postage":N}; see /protocol.md#conversations.`)
+		return Result{}, problem(400, "invalid_conversation", `data is {"schema":1,"kind":"dm"|"group","sealed":false,"postage":N,"name":"trip"}; see /protocol.md#conversations.`)
+	}
+	if d.Name != "" && (d.Kind != "group" || !conversationNameRE.MatchString(d.Name)) {
+		return Result{}, problem(400, "invalid_conversation", fmt.Sprintf("name is for a group: 1 to %d lowercase letters, digits and hyphens, starting with a letter or digit.", ConversationNameMax))
 	}
 	if !IsConversationRoom(c.Room) {
 		return Result{}, problem(400, "invalid_slug", "A conversation's room is ~ and 26 characters of a-z and 2-7: 16 random bytes in base32, chosen by the client.")
@@ -211,7 +227,7 @@ func (s *Store) openConversation(ctx context.Context, tx *sql.Tx, c Command, a a
 		}
 	}
 	conv := conversationRow{Room: c.Room, Kind: d.Kind, Pair: pair, Sealed: d.Sealed, MemberEpoch: 1, CreatedBy: a.account, CreatedAt: now,
-		CreatedKey: c.PublicKey, CreatedSignature: c.Signature, CreatedPayload: string(a.canonical)}
+		CreatedKey: c.PublicKey, CreatedSignature: c.Signature, CreatedPayload: string(a.canonical), Name: d.Name}
 	if _, err = setMemberState(ctx, tx, memberChange{Room: c.Room, Account: a.account, State: memberActive, Role: "owner", AddedBy: a.account, Acknowledge: true}, now); err != nil {
 		return Result{}, err
 	}
@@ -220,8 +236,8 @@ func (s *Store) openConversation(ctx context.Context, tx *sql.Tx, c Command, a a
 			return Result{}, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO conversations(room,kind,pair,sealed,member_epoch,created_by,created_at,created_key,created_signature,created_payload) VALUES(?,?,?,?,1,?,?,?,?,?)",
-		conv.Room, conv.Kind, conv.Pair, conv.Sealed, conv.CreatedBy, conv.CreatedAt, conv.CreatedKey, conv.CreatedSignature, conv.CreatedPayload); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO conversations(room,kind,pair,sealed,member_epoch,created_by,created_at,created_key,created_signature,created_payload,name) VALUES(?,?,?,?,1,?,?,?,?,?,?)",
+		conv.Room, conv.Kind, conv.Pair, conv.Sealed, conv.CreatedBy, conv.CreatedAt, conv.CreatedKey, conv.CreatedSignature, conv.CreatedPayload, conv.Name); err != nil {
 		return Result{}, err
 	}
 	if err = audit(ctx, tx, c.Operation, a.id, c.Room, fmt.Sprintf("%s members=%d sealed=%t", d.Kind, len(members), d.Sealed), now); err != nil {
@@ -408,7 +424,8 @@ func otherMember(ctx context.Context, tx *sql.Tx, room, account string) (string,
 type Conversation struct {
 	Room         string               `json:"room"`
 	Kind         string               `json:"kind"`
-	State        string               `json:"state"` // open or closed
+	Name         string               `json:"name,omitempty"` // a group's; not unique
+	State        string               `json:"state"`          // open or closed
 	Sealed       bool                 `json:"sealed"`
 	Members      []ConversationMember `json:"members"`
 	MembersCount int                  `json:"members_count"`
@@ -420,11 +437,13 @@ type Conversation struct {
 	ClosesAt     int64                `json:"closes_at,omitempty"`
 	MaxMessages  int64                `json:"max_messages,omitempty"`
 	MessageCount int64                `json:"message_count"`
-	Unread       int64                `json:"unread"`
-	UnreadCapped bool                 `json:"unread_capped,omitempty"`
-	CreatedAt    int64                `json:"created_at"`
-	Created      SignedOrigin         `json:"created"`
-	LastMessage  *LastMessage         `json:"last_message,omitempty"`
+	// LastSequence is the newest message's sequence, for an active member.
+	LastSequence int64        `json:"last_sequence,omitempty"`
+	Unread       int64        `json:"unread"`
+	UnreadCapped bool         `json:"unread_capped,omitempty"`
+	CreatedAt    int64        `json:"created_at"`
+	Created      SignedOrigin `json:"created"`
+	LastMessage  *LastMessage `json:"last_message,omitempty"`
 }
 
 // ConversationMember is one member as another member sees it. State is the real
@@ -481,7 +500,7 @@ func (s *Store) conversationFor(ctx context.Context, tx *sql.Tx, conv conversati
 	if err != nil {
 		return Conversation{}, err
 	}
-	v := Conversation{Room: conv.Room, Kind: conv.Kind, State: "open", Sealed: conv.Sealed, MemberEpoch: conv.MemberEpoch, SealEpoch: conv.SealEpoch,
+	v := Conversation{Room: conv.Room, Kind: conv.Kind, Name: conv.Name, State: "open", Sealed: conv.Sealed, MemberEpoch: conv.MemberEpoch, SealEpoch: conv.SealEpoch,
 		WriteVia: p.WriteVia, ClosesAt: p.ClosesAt, MaxMessages: p.MaxMessages, MessageCount: conv.MessageCount, CreatedAt: conv.CreatedAt,
 		Created: SignedOrigin{PublicKey: conv.CreatedKey, Signature: conv.CreatedSignature, SignedPayload: conv.CreatedPayload}}
 	if roomClosed(p, now) {
@@ -546,7 +565,9 @@ func (s *Store) conversationFor(ctx context.Context, tx *sql.Tx, conv conversati
 		}
 	}
 	if me.State == memberActive {
-		v.Unread, v.UnreadCapped, err = unreadCount(ctx, tx, conv.Room, reader, me.ReadSeq)
+		if v.Unread, v.UnreadCapped, err = unreadCount(ctx, tx, conv.Room, reader, me.ReadSeq); err == nil {
+			err = tx.QueryRowContext(ctx, "SELECT coalesce(max(value),0) FROM counters WHERE scope=?", "room:"+conv.Room).Scan(&v.LastSequence)
+		}
 	}
 	return v, err
 }
@@ -598,6 +619,9 @@ type getData struct {
 	Schema   int      `json:"schema"`
 	MarkRead bool     `json:"mark_read"`
 	Reveal   []string `json:"reveal"`
+	// Unread starts the page at the caller's own read marker, so one read
+	// gives what it has not read yet; a cursor says where to start instead.
+	Unread bool `json:"unread,omitempty"`
 }
 
 // readConversations is conversation.get and conversations.list, within the
@@ -624,8 +648,8 @@ func (s *Store) readConversations(ctx context.Context, tx *sql.Tx, c Command, a 
 // its read marker to the page's end.
 func (s *Store) getConversation(ctx context.Context, tx *sql.Tx, c Command, a actor, now int64) (Result, error) {
 	d := getData{Schema: 1}
-	if c.Data != "" && (services.StrictObject([]byte(c.Data), &d) != nil || d.Schema != 1 || len(d.Reveal) > RevealMax) {
-		return Result{}, problem(400, "invalid_conversation", fmt.Sprintf(`data is {"schema":1,"mark_read":true,"reveal":[up to %d message ids]}.`, RevealMax))
+	if c.Data != "" && (services.StrictObject([]byte(c.Data), &d) != nil || d.Schema != 1 || len(d.Reveal) > RevealMax || (d.Unread && c.Cursor != "")) {
+		return Result{}, problem(400, "invalid_conversation", fmt.Sprintf(`data is {"schema":1,"mark_read":true,"reveal":[up to %d message ids],"unread":true}; unread takes no cursor.`, RevealMax))
 	}
 	conv, me, err := s.memberConversation(ctx, tx, c.Room, a, memberActive, memberRequested)
 	if err != nil {
@@ -635,7 +659,11 @@ func (s *Store) getConversation(ctx context.Context, tx *sql.Tx, c Command, a ac
 	// reader named.
 	var page Result
 	if me.State == memberActive {
-		page, err = s.readEvents(ctx, tx, Command{Operation: "messages.list", Room: conv.Room, Cursor: c.Cursor, Limit: c.Limit}, a, now)
+		from := c.Cursor
+		if d.Unread {
+			from = s.cursor(me.ReadSeq)
+		}
+		page, err = s.readEvents(ctx, tx, Command{Operation: "messages.list", Room: conv.Room, Cursor: from, Limit: c.Limit}, a, now)
 	} else if page.Messages, err = requesterMessages(ctx, tx, conv.Room, me.AddedBy); err == nil {
 		page.Data = map[string]any{"has_more": false}
 		err = s.screenConversationMessages(ctx, tx, a, page.Messages)

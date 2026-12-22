@@ -75,8 +75,11 @@ const x25519 = () => crypto.generateKeyPairSync('x25519').publicKey.export({form
     await composer.waitForFunction(() => document.querySelector('input[name=tier][value=sealed]').disabled);
     assert.match(await composer.locator('#tier-sealed-reason').textContent(), /grok-7 uses a hosted identity/);
     assert.equal(await form.locator('input[value=private]').isChecked(), true, 'a disabled tier falls back to private');
+    // Only a group has a name.
+    assert.equal(await form.locator('input[name=group_name]').isVisible(), true, 'a group can be named');
     await form.locator('textarea[name=members]').fill(keyed.fingerprint);
     await composer.waitForFunction(() => !document.querySelector('input[name=tier][value=sealed]').disabled);
+    assert.equal(await form.locator('input[name=group_name]').isVisible(), false, 'a DM has no name');
 
     // The leak hold, in a private conversation.
     b.settings.set(me.fingerprint, {outbound: {leak: 'patterns', hold: true}});

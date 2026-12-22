@@ -482,7 +482,11 @@ CREATE TABLE IF NOT EXISTS leases (
 // (listchanges.go, C1254). Additive: a schema-56 binary never reads it and
 // keeps its page-only cursor, but refuses a schema-57 database, so a
 // rollback past 57 needs the pre-deploy snapshot.
-const SchemaVersion = 57
+//
+// 58: conversations.name, a group's name (conversation_schema.go). Additive:
+// a schema-57 binary never reads it, but refuses a schema-58 database, so a
+// rollback past 58 needs the pre-deploy snapshot.
+const SchemaVersion = 58
 
 // connPragmas are the per-connection PRAGMAs, in modernc.org/sqlite's DSN
 // syntax. journal_mode=WAL is stored in the database file and set at Open.
@@ -978,6 +982,9 @@ func (s *Store) openCursor(cursor string) ([]byte, error) {
 var slug = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,` + strconv.Itoa(SlugMaxChars-1) + `}$`)
 var handleRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,` + strconv.Itoa(HandleMaxChars-1) + `}$`)
 var fingerprintRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ValidFingerprint reports whether s has the form of an agent's fingerprint.
+func ValidFingerprint(s string) bool { return fingerprintRE.MatchString(s) }
 
 type actor struct {
 	id, account, publicKey string

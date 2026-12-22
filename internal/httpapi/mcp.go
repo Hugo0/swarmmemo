@@ -651,6 +651,13 @@ func (s *Server) initMCP() {
 		DisableLocalhostProtection:   s.cfg.TrustLoopbackProxy,
 		PropagateRequestCancellation: true,
 	})
+	// And the room profile (mcp_room.go).
+	mcpRoom := s.newRoomMCPServer()
+	s.mcpRoomHandler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpRoom }, &mcp.StreamableHTTPOptions{
+		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: board.CommandBodyBytes,
+		DisableLocalhostProtection:   s.cfg.TrustLoopbackProxy,
+		PropagateRequestCancellation: true,
+	})
 }
 
 // assistantServices are the catalogue services the assistant profile
@@ -1547,6 +1554,8 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 		handler = s.mcpAssistantHandler
 	case mcpProfileCore:
 		handler = s.mcpCoreHandler
+	case mcpProfileRoom:
+		handler = s.mcpRoomHandler
 	}
 	// The hosted token: the path's, else a bearer credential. Tools read it
 	// from the context; it is never a tool argument. A header token is

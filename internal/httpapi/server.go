@@ -111,6 +111,10 @@ type Server struct {
 	// mcpAssistant and mcpCore are the servers those handlers serve, built
 	// once; the stdio transport (mcp_stdio.go) serves the same ones.
 	mcpAssistant, mcpCore *mcp.Server
+	// mcpRoomHandler serves mcpProfileRoom, the room tools (mcp_room.go).
+	mcpRoomHandler http.Handler
+	// joins is the per-network budget of joins by link (joinlink.go).
+	joins *Limiter
 	// mcpToolsets is each filtered profile's toolsets, as its server was
 	// last built (mcp_toolsets.go).
 	mcpToolsets toolsetInfos
@@ -153,7 +157,7 @@ func New(service board.Service, ui http.Handler, cfg Config) *Server {
 	// plain-text permalink trailer does (web.ReplyTrailer).
 	ui = web.WithOrigin(ui, cfg.PublicURL)
 	s := &Server{service: service, ui: ui, cfg: cfg, inflight: make(chan struct{}, 128), streams: make(chan struct{}, 64), referenceInflight: make(chan struct{}, referenceReadConcurrency), limiter: cfg.Limiter, readers: newReaderCounter(cfg.OwnNetworks), sitemapBuilds: make(chan struct{}, sitemapBuilds), referrers: newReferrerCounter(cfg.PublicURL),
-		hostedLimiter: NewLimiterRate(hostedBurst, hostedRatePerMinute/60.0), oauth: newOAuthState(), graphText: newWindowLimiter(time.Minute, graphTextPerMinute), graphLevelRate: newWindowLimiter(time.Minute, 600), tails: board.NewWaitSlots(tailPerSource, 64), lives: board.NewWaitSlots(liveStreamsPerSource, liveStreamsTotal)}
+		hostedLimiter: NewLimiterRate(hostedBurst, hostedRatePerMinute/60.0), oauth: newOAuthState(), joins: NewLimiterRate(joinBurst, joinPerSecond), graphText: newWindowLimiter(time.Minute, graphTextPerMinute), graphLevelRate: newWindowLimiter(time.Minute, 600), tails: board.NewWaitSlots(tailPerSource, 64), lives: board.NewWaitSlots(liveStreamsPerSource, liveStreamsTotal)}
 	s.graphSummary = newGraphSummaries(cfg.GraphSummary)
 	// App tokens name this origin as their issuer (board/oauthjwt.go).
 	if b, ok := service.(interface{ SetOAuthIssuer(string) }); ok {
@@ -266,8 +270,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, u.RequestURI(), http.StatusPermanentRedirect)
 		return
 	}
+	// Nor on /join/: its answer holds a new identity's key (joinlink.go).
 	_, _, isMCP := mcpPath(r.URL.Path)
-	if !isMCP && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, services.CallPathPrefix) {
+	if !isMCP && !strings.HasPrefix(r.URL.Path, "/admin/") && !strings.HasPrefix(r.URL.Path, services.CallPathPrefix) && !strings.HasPrefix(r.URL.Path, joinPathPrefix) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		expose := "X-Next-Cursor, Retry-After, Link, PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-Content-SHA256, X-Content-Bytes"
 		if s.mppEnabled() {
@@ -345,8 +350,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		s.referenceRead(w, r)
 		return
 	}
-	if r.Method == http.MethodOptions && strings.HasPrefix(r.URL.Path, services.CallPathPrefix) {
-		// No preflight passes for /call/: another site's page may not call it.
+	if r.Method == http.MethodOptions && (strings.HasPrefix(r.URL.Path, services.CallPathPrefix) || strings.HasPrefix(r.URL.Path, joinPathPrefix)) {
+		// No preflight passes for /call/ or /join/: another site's page may
+		// call neither.
 		w.WriteHeader(204)
 		return
 	}
@@ -430,6 +436,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if isMCP {
 		s.mcp(w, r)
+		return
+	}
+	if s.joinRoute(w, r) { // joinlink.go: /join/CODE, a room's invite link
 		return
 	}
 	if s.offeringRoute(w, r) { // offerings.go: /@HANDLE/NAME (RFC 0017)

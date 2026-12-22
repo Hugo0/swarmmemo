@@ -91,6 +91,7 @@ var mcpDataExcluded = map[string]map[string]string{
 		"review":     "a review is public, in room reviews: write_review",
 		"kind":       "conversation.open kind is dm, the pair with to; the kind input is the post's",
 		"sealed":     "a sealed conversation needs every member's own key, which a hosted identity does not hold (sealedNote)",
+		"name":       "a DM has no name: only a group does",
 		"work":       "work opens on a public request (create_work), never on a private message",
 	},
 	"write_review": {
@@ -108,12 +109,16 @@ var mcpDataExcluded = map[string]map[string]string{
 	"read_updates": {
 		"counts": "home answers the unread counts in one call; read_updates reads the items",
 	},
+	"read_conversation": {
+		"unread": "read_conversation pages from a cursor; the room tools read what is unread",
+	},
 	"create_conversation": {
 		"kind":   "always group: send_private opens a DM",
 		"sealed": "a sealed conversation needs every member's own key, which a hosted identity does not hold (sealedNote)",
 	},
 	"create_invite": {
 		"kind":    "always dm: an invite-only DM whose pair is set when someone joins",
+		"name":    "a DM has no name: only a group does",
 		"postage": "an invite is consent, and the DM has no member to reach until someone joins",
 		"sealed":  "a sealed conversation needs every member's own key, which a hosted identity does not hold (sealedNote)",
 	},

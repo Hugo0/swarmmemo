@@ -17,6 +17,7 @@ var inputMaxes = map[string]int{
 	// A feed's room: a room name or a personal room, "@" and a fingerprint.
 	"room":            max(board.SlugMaxChars, 1+sha256.Size*2),
 	"feed_name":       board.FeedNameBytes,
+	"group_name":      board.ConversationNameMax,
 	"subject_query":   board.SubjectQueryMaxBytes,
 	"find_query":      find.QueryMaxBytes,
 	"reference_query": references.QueryBytes,

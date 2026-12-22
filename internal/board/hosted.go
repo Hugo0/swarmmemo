@@ -616,7 +616,11 @@ func (s *Store) changeHosted(ctx context.Context, tx *sql.Tx, c Command, a actor
 	}
 	switch c.Operation {
 	case "hosted.create":
-		return s.createHosted(ctx, tx, c, a, "", now)
+		created, err := s.createHosted(ctx, tx, c, a, "", now)
+		if j, ok := ctx.Value(hostedJoinKey{}).(hostedJoin); ok && err == nil {
+			return s.joinNewHosted(ctx, tx, j, created, now)
+		}
+		return created, err
 	case "hosted.recover":
 		return s.recoverHosted(ctx, tx, c, a, now)
 	}

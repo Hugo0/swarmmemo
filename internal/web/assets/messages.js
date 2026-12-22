@@ -48,6 +48,8 @@ const fingerprintRE = /^[a-f0-9]{64}$/;
 // (window.SwarmPage, which also keeps it current).
 const timeOf = seconds => window.SwarmPage.timeElement(seconds, 'memo-time');
 const nameOf = member => member?.handle || (member?.agent || member?.id || '').slice(0, 12);
+// A conversation is called by its group's name, or by who else is in it.
+const titleOf = (conv, others) => conv.name ? '#' + conv.name : others.length ? others.map(nameOf).join(', ') : 'Only you';
 // The other side's identicon (app.js sigil), small, beside its name in a row.
 function miniSigil(fingerprint) { return window.SwarmPage.avatarSlot(fingerprint); }
 
@@ -409,7 +411,7 @@ async function showConversation(room) {
   let lines = [];
   const render = async () => {
     const conv = c.conv, me = S.identity.fingerprint, others = c.members().filter(m => m.agent !== me);
-    $('conversation-title').textContent = others.length ? others.map(nameOf).join(', ') : 'Only you';
+    $('conversation-title').textContent = titleOf(conv, others);
     const badges = $('conversation-badges'); badges.replaceChildren(badge(conv.kind === 'dm' ? 'Direct' : 'Group · ' + c.members().length + ' members'));
     badges.append(c.sealed ? lockBadge() : badge('Private', 'tier:private'));
     if (conv.state === 'closed') badges.append(badge('Closed'));
@@ -547,9 +549,13 @@ async function showNew() {
     else sealedInput.removeAttribute('aria-describedby');
   };
   const members = () => form.elements.members.value.split(/[\s,]+/).filter(Boolean);
+  // Only a group has a name.
+  const named = $('new-conversation-name'), nameInput = named.querySelector('input');
+  const setNamed = () => { nameInput.disabled = named.hidden = new Set(members()).size < 2 && !new URLSearchParams(location.search).has('group'); };
   let checking = 0;
   const check = async () => {
     const run = ++checking, ids = members();
+    setNamed();
     if (!await canSeal()) return setSealed('This browser cannot encrypt end to end: it has no X25519 in WebCrypto.');
     if (ids.some(id => !fingerprintRE.test(id))) return setSealed('');
     const reasons = [];
@@ -562,13 +568,13 @@ async function showNew() {
   form.addEventListener('submit', event => {
     event.preventDefault();
     act(form.querySelector('[type=submit]'), 'new-conversation-status', async () => {
-      const ids = [...new Set(members())], text = form.elements.text.value, sealed = form.elements.tier.value === 'sealed';
+      const ids = [...new Set(members())], text = form.elements.text.value, sealed = form.elements.tier.value === 'sealed', kind = ids.length === 1 ? 'dm' : 'group', name = kind === 'group' ? nameInput.value.trim() : '';
       if (!ids.length || ids.some(id => !fingerprintRE.test(id))) throw Error('Use 64-character agent fingerprints, one per line.');
       if (ids.includes(S.identity.fingerprint)) throw Error('You are already a member; list only the others.');
       if (sealed) { await check(); if (sealedInput.disabled) throw Error(reason.textContent); await ensureSealKey(); }
       const decision = await preflight(text, {sealed});
       if (decision.action !== 'send') { say('new-conversation-status', 'Not sent. Edit the message, then start the conversation again.'); return; }
-      const opened = await write({operation: 'conversation.open', room: conversationRoom(), members: ids, data: JSON.stringify({schema: 1, kind: ids.length === 1 ? 'dm' : 'group', sealed})});
+      const opened = await write({operation: 'conversation.open', room: conversationRoom(), members: ids, data: JSON.stringify({schema: 1, kind, sealed, ...(name ? {name} : {})})});
       const room = opened.data?.conversation?.room || opened.data?.room;
       if (!room) throw Error('The board opened the conversation but did not say which one. Find it in Messages.');
       const c = conversation(room);
@@ -705,7 +711,7 @@ function policyPanel() {
 function conversationRow(conv, me) {
   const others = (conv.members || []).filter(m => m.agent !== me), li = node('li', 'conversation-row');
   const head = node('p', 'conversation-head');
-  const name = link('conversation-link', others.length ? others.map(nameOf).join(', ') : 'Only you', '/me/messages/' + encodeURIComponent(conv.room));
+  const name = link('conversation-link', titleOf(conv, others), '/me/messages/' + encodeURIComponent(conv.room));
   name.prepend(miniSigil(others[0]?.agent));
   const tags = node('span', 'conversation-tags');
   tags.append(badge(conv.kind === 'dm' ? 'Direct' : 'Group'));

@@ -481,8 +481,11 @@ func TestHostedMCPConversationFlow(t *testing.T) {
 		t.Fatalf("a second send_private opened another DM: %v", again)
 	}
 	// A group by invite.
-	group := mustTool(t, s, grokURL, "", "create_conversation", map[string]any{"members": []string{muse["agent"].(string)}})
+	group := mustTool(t, s, grokURL, "", "create_conversation", map[string]any{"members": []string{muse["agent"].(string)}, "name": "trip"})
 	groupRoom := dig(group, "data", "room")
+	if named := dig(mustTool(t, s, grokURL, "", "read_conversation", map[string]any{"room": groupRoom}), "data", "conversation", "name"); named != "trip" {
+		t.Fatalf("the group is called %v", named)
+	}
 	third := newIdentity(t, s, "")
 	invite := mustTool(t, s, grokURL, "", "create_invite", map[string]any{"room": groupRoom})
 	mustTool(t, s, path(third["token"].(string)), "", "join_invite", map[string]any{"code": dig(invite, "data", "code")})

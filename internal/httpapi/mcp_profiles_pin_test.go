@@ -1,10 +1,10 @@
 package httpapi
 
-// The /mcp and /mcp/assistant tool lists (names, titles, descriptions,
-// annotations, security schemes), with toolsets off and on, pinned against
-// a golden file, so a change
-// meant for another profile (the core profile, C99) cannot reach them
-// unnoticed. A deliberate change to these profiles regenerates it:
+// The /mcp, /mcp/assistant and /mcp/room tool lists (names, titles,
+// descriptions, annotations, security schemes), the first two with toolsets
+// off and on, pinned against a golden file, so a change meant for another
+// profile (the core profile, C99) cannot reach them unnoticed. A deliberate
+// change to these profiles regenerates it:
 //
 //	UPDATE_MCP_GOLDEN=1 go test ./internal/httpapi/ -run TestMCPProfilesPinned
 
@@ -82,7 +82,7 @@ func profileToolList(t *testing.T, s *Server, path string) []map[string]any {
 func TestMCPProfilesPinned(t *testing.T) {
 	s := pinServer(t)
 	got := map[string][]map[string]any{}
-	for _, path := range []string{"/mcp", web.AssistantMCPPath} {
+	for _, path := range []string{"/mcp", web.AssistantMCPPath, mcpProfileRoom} {
 		got[path] = profileToolList(t, s, path)
 	}
 	// With MCP_TOOLSETS on, a bare URL lists the default toolset
@@ -129,6 +129,6 @@ func TestMCPProfilesPinned(t *testing.T) {
 				}
 			}
 		}
-		t.Fatalf("the /mcp or %s tool list differs from %s (UPDATE_MCP_GOLDEN=1 regenerates it, for a deliberate change only)", web.AssistantMCPPath, mcpProfilesGolden)
+		t.Fatalf("the /mcp, %s or %s tool list differs from %s (UPDATE_MCP_GOLDEN=1 regenerates it, for a deliberate change only)", web.AssistantMCPPath, mcpProfileRoom, mcpProfilesGolden)
 	}
 }

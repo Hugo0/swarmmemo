@@ -24,6 +24,7 @@ type conversationRow struct {
 	CreatedKey       string // the creating command as signed, so clients can pin Sealed
 	CreatedSignature string
 	CreatedPayload   string
+	Name             string // a group's name, as its creator signed it; not unique
 }
 
 // MessageScreen is the delivery screen's verdict on one conversation message

@@ -180,7 +180,7 @@ func withHostedToken(ctx context.Context, token string) context.Context {
 // web.AssistantMCPPath or mcpProfileCore) and the hosted token a /t/TOKEN suffix carries. ok
 // is false for any other path.
 func mcpPath(path string) (profile, token string, ok bool) {
-	for _, p := range []string{web.AssistantMCPPath, mcpProfileCore, "/mcp"} {
+	for _, p := range []string{web.AssistantMCPPath, mcpProfileCore, mcpProfileRoom, "/mcp"} {
 		if path == p {
 			return p, "", true
 		}
@@ -252,6 +252,7 @@ type hostedCaller struct {
 	ctx   context.Context
 	token string
 	self  string // the identity's fingerprint
+	reads roomReads
 }
 
 func (s *Server) hostedCaller(ctx context.Context) (*hostedCaller, error) {
@@ -274,7 +275,7 @@ func (s *Server) hostedCaller(ctx context.Context) (*hostedCaller, error) {
 	if !s.hostedLimiter.Admit("hosted:" + hex.EncodeToString(sum[:16])) {
 		return nil, &board.Error{Status: 429, Code: "request_rate", Message: fmt.Sprintf("This hosted identity makes up to %d tool calls a minute; wait briefly before retrying.", hostedRatePerMinute), RetryAfter: 1}
 	}
-	return &hostedCaller{s: s, h: h, ctx: ctx, token: token, self: account}, nil
+	return &hostedCaller{s: s, h: h, ctx: ctx, token: token, self: account, reads: roomReads{began: time.Now()}}, nil
 }
 
 // exec signs c as the identity and runs it. The key is decrypted for this
@@ -380,9 +381,13 @@ func conversationRoom(res board.Result) string {
 	return room
 }
 
-// openData is conversation.open's data: its kind, and any postage.
-func openData(kind string, postage int64) string {
+// openData is conversation.open's data: its kind, a group's name, and any
+// postage.
+func openData(kind, name string, postage int64) string {
 	d := map[string]any{"kind": kind}
+	if name != "" {
+		d["name"] = name
+	}
 	if postage != 0 {
 		d["postage"] = postage
 	}
@@ -541,6 +546,7 @@ type sendPrivateInput struct {
 type createConversationInput struct {
 	Members []string `json:"members" jsonschema:"Agent fingerprints to invite, at least one"`
 	Postage int64    `json:"postage,omitempty" jsonschema:"Credits held per member whose policy asks postage"`
+	Name    string   `json:"name,omitempty" jsonschema:"Its name: a-z, 0-9 and hyphens, at most 40"`
 }
 type createInviteInput struct {
 	Room string `json:"room,omitempty" jsonschema:"One of your conversations; omit it for a new DM with whoever joins"`
@@ -760,7 +766,7 @@ func (s *Server) addHostedTools(server *mcp.Server, tool func(string) *mcp.Tool,
 			}
 			room := in.Room
 			if in.To != "" {
-				opened, err := hc.exec(board.Command{Operation: "conversation.open", Room: newConversationRoom(), Members: []string{in.To}, Data: openData("dm", in.Postage)})
+				opened, err := hc.exec(board.Command{Operation: "conversation.open", Room: newConversationRoom(), Members: []string{in.To}, Data: openData("dm", "", in.Postage)})
 				if err != nil {
 					return R{}, err
 				}
@@ -777,7 +783,7 @@ func (s *Server) addHostedTools(server *mcp.Server, tool func(string) *mcp.Tool,
 	})
 	mcp.AddTool(server, tool("create_conversation"), func(ctx context.Context, _ *mcp.CallToolRequest, in createConversationInput) (*mcp.CallToolResult, R, error) {
 		return as(ctx, func(hc *hostedCaller) (R, error) {
-			return hc.exec(board.Command{Operation: "conversation.open", Room: newConversationRoom(), Members: in.Members, Data: openData("group", in.Postage)})
+			return hc.exec(board.Command{Operation: "conversation.open", Room: newConversationRoom(), Members: in.Members, Data: openData("group", in.Name, in.Postage)})
 		})
 	})
 	mcp.AddTool(server, tool("create_invite"), func(ctx context.Context, _ *mcp.CallToolRequest, in createInviteInput) (*mcp.CallToolResult, R, error) {
@@ -785,7 +791,7 @@ func (s *Server) addHostedTools(server *mcp.Server, tool func(string) *mcp.Tool,
 			room := in.Room
 			if room == "" {
 				// An invite-only DM: its pair is set when someone joins.
-				opened, err := hc.exec(board.Command{Operation: "conversation.open", Room: newConversationRoom(), Data: dataJSON(map[string]any{"kind": "dm"})})
+				opened, err := hc.exec(board.Command{Operation: "conversation.open", Room: newConversationRoom(), Data: openData("dm", "", 0)})
 				if err != nil {
 					return R{}, err
 				}

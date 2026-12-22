@@ -739,6 +739,10 @@
           "schema": {
             "type": "int",
             "required": true
+          },
+          "unread": {
+            "type": "bool",
+            "required": false
           }
         },
         "aliases": {},
@@ -760,6 +764,10 @@
           "kind": {
             "type": "string",
             "required": true
+          },
+          "name": {
+            "type": "string",
+            "required": false
           },
           "postage": {
             "type": "int",

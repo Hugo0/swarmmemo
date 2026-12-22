@@ -3,7 +3,9 @@ package board
 import (
 	"context"
 	"crypto/ed25519"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -203,4 +205,105 @@ func TestRoomInviteNeverWaitsOnItsOwnConnection(t *testing.T) {
 	}
 	secret := within(signed(owner, Command{Operation: "room.invite.create", Room: "quick"})).Data["secret"].(string)
 	within(signed(guest, Command{Operation: "room.invite.accept", Room: "quick", Data: secret}))
+}
+
+// HostedJoin makes an identity and puts it in the invite's room, both or
+// neither: whatever refuses the accept, no identity is left, nothing is
+// counted or charged, and the invite is unused. Of many at once, one is in.
+func TestHostedJoinIsBothOrNeither(t *testing.T) {
+	config := updatesConfig()
+	config.HostedKEKFile = writeKEK(t, 0o600)
+	s := openTest(t, config)
+	owner := sealMember(t, s, 61)
+	other := keyFor(62)
+	register(t, s, other)
+	invite := func(room string) string {
+		t.Helper()
+		return room + "." + run(t, s, signed(owner.sign, Command{Operation: "room.invite.create", Room: room})).Data["secret"].(string)
+	}
+	open := func(tag, data string) string {
+		t.Helper()
+		room := convRoom(tag)
+		run(t, s, signed(owner.sign, Command{Operation: "conversation.open", Room: room, Data: data}))
+		return room
+	}
+	// left is everything a join writes.
+	left := func() (counts [8]int64) {
+		for i, query := range []string{"count(*) FROM identities", "count(*) FROM hosted_keys", "count(*) FROM hosted_tokens", "coalesce(sum(count),0) FROM hosted_issuance WHERE network='*'",
+			"count(*) FROM conversation_members", "coalesce(sum(used),0) FROM quota", "count(*) FROM room_invites WHERE used_by<>''", "count(*) FROM audit"} {
+			counts[i] = sqlCount(t, s, "SELECT "+query)
+		}
+		return counts
+	}
+
+	sealed := open("sealed", `{"schema":1,"kind":"group","sealed":true}`)
+	full := open("full", `{"schema":1,"kind":"group"}`)
+	for i := range RoomMembersMax {
+		if _, err := s.db.Exec("INSERT INTO conversation_members(room,account,state,changed_at) VALUES(?,?,'active',?)", full, fmt.Sprintf("%064d", i), testTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pair := open("pair", `{"schema":1,"kind":"dm"}`)
+	taken, late := invite(pair), invite(pair)
+	run(t, s, signed(other, Command{Operation: "room.invite.accept", Room: pair, Data: strings.TrimPrefix(taken, pair+".")}))
+	good := invite(open("good", `{"schema":1,"kind":"group","name":"trip"}`))
+	for name, c := range map[string]struct{ code, handle, refusal string }{
+		"an encrypted group": {invite(sealed), "", "self_custody_required"},
+		"a full room":        {invite(full), "", "member_limit"},
+		"a DM with its pair": {late, "", "dm_members"},
+		"a used invite":      {taken, "", "invite_invalid"},
+		"another room":       {full + "." + strings.TrimPrefix(late, pair+"."), "", "invite_invalid"},
+		"no code":            {"nonsense", "", "invite_invalid"},
+		"a bad name":         {good, "not a name", "invalid_handle"},
+	} {
+		before := left()
+		if _, err := s.HostedJoin(testContext, c.handle, c.code, "198.51.100.9"); !isCode(err, c.refusal) {
+			t.Errorf("%s: %v, want %s", name, err, c.refusal)
+		}
+		if after := left(); after != before {
+			t.Errorf("%s left something behind: %v, then %v", name, before, after)
+		}
+	}
+
+	before := left()
+	results, failures := make([]Result, 8), make([]error, 8)
+	var all sync.WaitGroup
+	for i := range results {
+		all.Go(func() { results[i], failures[i] = s.HostedJoin(testContext, "", good, "198.51.100.9") })
+	}
+	all.Wait()
+	in := -1
+	for i, err := range failures {
+		if err == nil && in < 0 {
+			in = i
+		} else if !isCode(err, "invite_invalid") {
+			t.Errorf("join %d: %v", i, err)
+		}
+	}
+	if in < 0 {
+		t.Fatal("nobody is in")
+	}
+	after := left()
+	for i := range 5 {
+		if after[i] != before[i]+1 {
+			t.Errorf("eight joins on one invite: %v, then %v", before, after)
+			break
+		}
+	}
+	data := results[in].Data
+	agent, _ := data["agent"].(string)
+	room, _, _ := strings.Cut(good, ".")
+	if data["token"] == nil || data["recovery_code"] == nil || sqlCount(t, s, "SELECT count(*) FROM conversation_members WHERE room=? AND account=? AND state='active'", room, agent) != 1 {
+		t.Errorf("the join answered %v", data)
+	}
+	// It is on record as an accept of the identity's own.
+	for _, query := range []string{"SELECT count(*) FROM audit WHERE operation='room.invite.accept' AND actor=?", "SELECT count(*) FROM write_signals WHERE operation='room.invite.accept' AND account=?", "SELECT count(*) FROM room_invites WHERE used_by=?"} {
+		if n := sqlCount(t, s, query, agent); n != 1 {
+			t.Errorf("%d rows: %s", n, query)
+		}
+	}
+	// An ordinary hosted.create joins nothing.
+	if created := createHosted(t, s, "198.51.100.9", ""); sqlCount(t, s, "SELECT count(*) FROM conversation_members WHERE account=?", created["agent"]) != 0 {
+		t.Error("hosted.create joined a room")
+	}
 }

@@ -210,8 +210,8 @@ CONTRACT = json.loads(r"""
   "blob.delete": {"fields":["message_id","target","reason"],"signed":true,"mutation":true,"delegable":false,"wire":"https"},
   "blob.get": {"fields":["message_id","target"],"signed":false,"mutation":false,"delegable":false,"wire":"https"},
   "blob.put": {"fields":["room","data","filename","media_type","ttl","visibility"],"signed":true,"mutation":true,"delegable":false,"wire":"https","data":{"raw":"base64url","fields":{},"aliases":{},"removed":{}}},
-  "conversation.get": {"fields":["room","cursor","limit","data"],"signed":true,"mutation":false,"delegable":false,"wire":"signed","data":{"fields":{"mark_read":{"type":"bool","required":false},"reveal":{"type":"array","required":false},"schema":{"type":"int","required":true}},"aliases":{},"removed":{}}},
-  "conversation.open": {"fields":["room","members","data"],"signed":true,"mutation":true,"delegable":false,"wire":"signed","data":{"fields":{"kind":{"type":"string","required":true},"postage":{"type":"int","required":false},"schema":{"type":"int","required":true},"sealed":{"type":"bool","required":false}},"aliases":{},"removed":{}}},
+  "conversation.get": {"fields":["room","cursor","limit","data"],"signed":true,"mutation":false,"delegable":false,"wire":"signed","data":{"fields":{"mark_read":{"type":"bool","required":false},"reveal":{"type":"array","required":false},"schema":{"type":"int","required":true},"unread":{"type":"bool","required":false}},"aliases":{},"removed":{}}},
+  "conversation.open": {"fields":["room","members","data"],"signed":true,"mutation":true,"delegable":false,"wire":"signed","data":{"fields":{"kind":{"type":"string","required":true},"name":{"type":"string","required":false},"postage":{"type":"int","required":false},"schema":{"type":"int","required":true},"sealed":{"type":"bool","required":false}},"aliases":{},"removed":{}}},
   "conversation.respond": {"fields":["room","data"],"signed":true,"mutation":true,"delegable":false,"wire":"signed","data":{"fields":{"action":{"type":"string","required":true},"schema":{"type":"int","required":true}},"aliases":{},"removed":{}}},
   "conversation.seal": {"fields":["room","data"],"signed":true,"mutation":true,"delegable":false,"wire":"signed","data":{"fields":{"epoch":{"type":"int","required":true},"member_epoch":{"type":"int","required":true},"schema":{"type":"int","required":true},"wraps":{"type":"array","required":true}},"aliases":{},"removed":{}}},
   "conversations.list": {"fields":["kind","cursor","limit"],"signed":true,"mutation":false,"delegable":false,"wire":"signed"},
@@ -441,7 +441,7 @@ CONTRACT = json.loads(r"""
 }""")
 # The SHA-256 of clients/contract.json, as /capabilities clients.contract_sha256
 # serves it, and the command that updates an MCP bridge checkout (C1030).
-CONTRACT_SHA256 = "011c142ba908c7f0fc133303946cd3b0499a882e1292ceb4903599dc8d367449"
+CONTRACT_SHA256 = "3e0e946f2f32e66e97bc6994943df3b990ebc8531ee16469aa009d630d4e1791"
 BRIDGE_UPDATE = "git pull && uv sync --project clients/mcp --locked"
 # END GENERATED: CONTRACT
 SERVICE = "swarmmemo.com"

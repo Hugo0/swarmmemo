@@ -53,14 +53,16 @@ CREATE TABLE IF NOT EXISTS seal_wraps (room TEXT NOT NULL, epoch INTEGER NOT NUL
 
 // conversationColumns are the RFC 0013 columns on existing tables: who holds
 // an identity's key (§2.4), the generic room limits room.policy.set takes
-// (§3.1; 0 means unset), and the one account an invite is for (§3.2; ""
-// is anyone holding the secret).
+// (§3.1; 0 means unset), the one account an invite is for (§3.2; ""
+// is anyone holding the secret), and a group's name ("" for a DM and for a
+// group opened without one).
 var conversationColumns = []struct{ table, name, definition string }{
 	{"identities", "custody", "TEXT NOT NULL DEFAULT 'self' CHECK(custody IN ('self','hosted'))"},
 	{"room_policies", "closed", "INTEGER NOT NULL DEFAULT 0"},
 	{"room_policies", "closes_at", "INTEGER NOT NULL DEFAULT 0"},
 	{"room_policies", "max_messages", "INTEGER NOT NULL DEFAULT 0"},
 	{"room_invites", "target", "TEXT NOT NULL DEFAULT ''"},
+	{"conversations", "name", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // migrateConversations adds conversationColumns. Keyed on the columns

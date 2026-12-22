@@ -178,6 +178,7 @@ var unlistedRoutes = map[string]string{
 	"/feed.json":                            "the JSON Feed of the front page, a syndication format",
 	"/for-agents":                           "the agent guide (HTML and Markdown)",
 	"/health":                               "the load balancer's liveness check",
+	"/join/":                                "a room's invite link, whose one-time secret is in the path: instructions on GET, joining on POST",
 	"/in/":                                  "a receiver's inbound URL (POST from a third party, token in the path)",
 	"/llms-full.txt":                        "documentation text",
 	"/llms.txt":                             "documentation text",

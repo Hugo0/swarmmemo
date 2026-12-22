@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 
 	"swarmmemo/internal/b64"
 )
@@ -138,8 +139,70 @@ func (s *Store) roomInvite(ctx context.Context, tx *sql.Tx, c Command, a actor, 
 	}}, nil
 }
 
+// InviteInvalid is the one refusal of an invite, whatever is wrong with it.
+func InviteInvalid() error {
+	return problem(403, "invite_invalid", "This invite is not valid: it may be wrong, used, expired or for another room. Ask the room's owner for a new one.")
+}
+
+// InviteOpen reports whether code (ROOM.SECRET) is an invite somebody could
+// use now: a cheap read that refuses a dead one before HostedJoin makes a key
+// for it. Accepting decides: this spends and promises nothing, checks less
+// than acceptInvite does, and says no more than accepting would.
+func (s *Store) InviteOpen(ctx context.Context, code string) (bool, error) {
+	room, secret, ok := strings.Cut(code, ".")
+	raw, err := b64.URL(secret)
+	if !ok || err != nil || len(raw) != InviteSecretBytes {
+		return false, nil
+	}
+	var n int
+	err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM room_invites i JOIN rooms r ON r.name=i.room WHERE i.secret_sha256=? AND i.room=? AND i.used_by='' AND i.target='' AND i.expires_at>? AND r.visibility='private' AND r.owner=i.created_by",
+		inviteHash(raw), room, s.now().Unix()).Scan(&n)
+	return n > 0, err
+}
+
+// hostedJoin is the invite a hosted.create comes with (HostedJoin).
+type hostedJoin struct{ room, secret, source string }
+
+type hostedJoinKey struct{}
+
+// HostedJoin is hosted.create for an agent that comes with an invite, code
+// ROOM.SECRET: the identity is made and the invite accepted as it in one
+// transaction. A refused accept leaves nothing behind, no identity and nothing
+// counted against an issuance cap, and of two joins on one invite one gets both.
+func (s *Store) HostedJoin(ctx context.Context, handle, code, source string) (Result, error) {
+	room, secret, ok := strings.Cut(code, ".")
+	if !ok || !ValidRoomName(room) {
+		return Result{}, InviteInvalid()
+	}
+	return s.Execute(context.WithValue(ctx, hostedJoinKey{}, hostedJoin{room, secret, source}), Command{Operation: "hosted.create", Handle: handle}, source)
+}
+
+// joinNewHosted accepts j as the identity created holds, in the transaction
+// that made it. The accept is recorded as one the identity sent would be:
+// charged to it, audited, and its network noted (signals.go).
+func (s *Store) joinNewHosted(ctx context.Context, tx *sql.Tx, j hostedJoin, created Result, now int64) (Result, error) {
+	id, _ := created.Data["agent"].(string)
+	publicKey, _ := created.Data["public_key"].(string)
+	c := Command{Operation: "room.invite.accept", Room: j.room, Data: j.secret}
+	self := actor{id: id, account: id, publicKey: publicKey, signed: true, hosted: true, operation: c.Operation}
+	joined, err := s.acceptInvite(ctx, tx, c, self, now)
+	if err != nil {
+		return Result{}, err
+	}
+	raw, err := s.recordWriteSignal(ctx, tx, c, self, j.source, joined, now)
+	if err != nil {
+		return Result{}, err
+	}
+	shown := created.afterCommit
+	created.afterCommit = func() (Result, error) {
+		s.storeRawSignal(ctx, raw)
+		return shown()
+	}
+	return created, nil
+}
+
 func (s *Store) acceptInvite(ctx context.Context, tx *sql.Tx, c Command, a actor, now int64) (Result, error) {
-	invalid := problem(403, "invite_invalid", "This invite is not valid: it may be wrong, used, expired or for another room. Ask the room's owner for a new one.")
+	invalid := InviteInvalid()
 	raw, err := b64.URL(c.Data)
 	if err != nil || len(raw) != InviteSecretBytes {
 		return Result{}, invalid

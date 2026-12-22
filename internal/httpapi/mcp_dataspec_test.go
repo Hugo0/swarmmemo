@@ -253,11 +253,14 @@ func TestMCPClosedGapsData(t *testing.T) {
 	if c, err = (raiseStandingInput{Action: "refund"}).command(""); err != nil || c.Data != `{"action":"refund","kind":"bond","schema":1}` {
 		t.Fatalf("bond refund: %v %+v", err, c)
 	}
-	if got := openData("dm", 5); got != `{"kind":"dm","postage":5,"schema":1}` {
+	if got := openData("dm", "", 5); got != `{"kind":"dm","postage":5,"schema":1}` {
 		t.Fatalf("openData with postage: %s", got)
 	}
-	if got := openData("group", 0); got != `{"kind":"group","schema":1}` {
+	if got := openData("group", "", 0); got != `{"kind":"group","schema":1}` {
 		t.Fatalf("openData without postage: %s", got)
+	}
+	if got := openData("group", "trip", 0); got != `{"kind":"group","name":"trip","schema":1}` {
+		t.Fatalf("openData with a name: %s", got)
 	}
 	for _, c := range []struct {
 		markdown   bool

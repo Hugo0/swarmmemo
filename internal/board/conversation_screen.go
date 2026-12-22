@@ -41,9 +41,9 @@ const (
 	// reader's ScreenBacklog tries it again.
 	convScreenRetry = 600
 	// convScreenTimeout bounds one classifier call, as a screen.text call is;
-	// convScreenBudget is how long a read waits for its catch-up.
+	// ConvScreenBudget is how long a read waits for its catch-up.
 	convScreenTimeout = 90 * time.Second
-	convScreenBudget  = 5 * time.Second
+	ConvScreenBudget  = 5 * time.Second
 )
 
 // payerSwarmMemo pays for conversation screening, within moderation's
@@ -77,6 +77,11 @@ type convScreenState struct {
 	// screener is the classifier; nil is moderation's engine.
 	screener conversationScreener
 }
+
+// UseConversationScreener replaces conversation screening's classifier
+// (moderation's Jev). It exists for wire tests, which have no Jev; call it
+// right after Open, before StartRFC0012.
+func (s *Store) UseConversationScreener(c conversationScreener) { s.convScreen.screener = c }
 
 func (s *Store) startConversationScreen(ctx context.Context) {
 	c := &s.convScreen
@@ -347,7 +352,7 @@ func (s *Store) ScreenBacklog(ctx context.Context, account, room string, max int
 
 // preflightScreen runs a signed reader's catch-up before conversation.get
 // opens its transaction, so every wire gets it: at most
-// ConvScreenBacklogMax messages, within convScreenBudget. It never fails
+// ConvScreenBacklogMax messages, within ConvScreenBudget. It never fails
 // the read.
 func (s *Store) preflightScreen(ctx context.Context, a actor, c Command) {
 	if c.Operation != "conversation.get" || !a.signed || c.Delegation != nil || !IsConversationRoom(c.Room) {
@@ -355,7 +360,7 @@ func (s *Store) preflightScreen(ctx context.Context, a actor, c Command) {
 	}
 	var account string
 	if err := s.db.QueryRowContext(ctx, "SELECT account FROM identities WHERE id=?", a.id).Scan(&account); err == nil {
-		_ = s.ScreenBacklog(ctx, account, c.Room, ConvScreenBacklogMax, convScreenBudget)
+		_ = s.ScreenBacklog(ctx, account, c.Room, ConvScreenBacklogMax, ConvScreenBudget)
 	}
 }
 

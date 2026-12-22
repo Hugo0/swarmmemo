@@ -109,10 +109,11 @@ func addConversationSchemas(schemas map[string]any) {
 		"required":    []string{"room", "kind", "state", "sealed", "members", "members_count", "my_state", "member_epoch", "seal_epoch", "message_count", "unread", "created_at", "created"},
 		"properties": map[string]any{
 			"room": map[string]any{"type": "string", "pattern": "^~[a-z2-7]{26}$"}, "kind": map[string]any{"type": "string", "enum": []string{"dm", "group"}},
+			"name":  map[string]any{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$", "description": "A group's name, when it has one. Not unique."},
 			"state": map[string]any{"type": "string", "enum": []string{"open", "closed"}}, "sealed": boolean,
 			"members": map[string]any{"type": "array", "items": member}, "members_count": integer,
 			"my_state": str, "my_role": str, "member_epoch": integer, "seal_epoch": integer, "write_via": strs,
-			"closes_at": integer, "max_messages": integer, "message_count": integer, "unread": integer, "unread_capped": boolean, "created_at": integer,
+			"closes_at": integer, "max_messages": integer, "message_count": integer, "last_sequence": integer, "unread": integer, "unread_capped": boolean, "created_at": integer,
 			"created": map[string]any{"type": "object", "properties": map[string]any{"public_key": str, "signature": str, "signed_payload": str}},
 			"last_message": map[string]any{"type": "object", "properties": map[string]any{"id": str, "author": str, "created_at": integer,
 				"preview": map[string]any{"type": "string", "maxLength": board.PreviewBytes, "description": "Empty when the message is sealed or withheld."}}},

@@ -78,6 +78,9 @@ func TestConversationSchemaUpgradesAnEarlierDatabase(t *testing.T) {
 		drop += " DROP TABLE " + table + ";"
 	}
 	for _, column := range conversationColumns {
+		if column.table == "conversations" {
+			continue // dropped above, whole
+		}
 		drop += " ALTER TABLE " + column.table + " DROP COLUMN " + column.name + ";"
 	}
 	if _, err = s.db.Exec(drop); err != nil {

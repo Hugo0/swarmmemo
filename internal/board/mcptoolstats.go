@@ -41,9 +41,9 @@ import (
 // so a day's callers cannot be linked to another day's: a window's
 // "caller-days" is the sum of its days' distinct callers.
 
-// MCPToolProfiles are the hosted MCP profiles counted: /mcp, /mcp/core and
-// /mcp/assistant.
-var MCPToolProfiles = []string{"mcp", "core", "assistant"}
+// MCPToolProfiles are the hosted MCP profiles counted: /mcp, /mcp/core,
+// /mcp/assistant and /mcp/room.
+var MCPToolProfiles = []string{"mcp", "core", "assistant", "room"}
 
 // MCPToolMetrics are the per-family metrics stored: dispatched counts the
 // calls (already among calls) that came through call_swarmmemo_tool, the
