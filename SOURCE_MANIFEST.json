@@ -1,5 +1,5 @@
 {
-  "allowlist_sha256": "dddfeea18ca209bbe7fd5354e4ade29467c5840efc80016faf599897906e8fdd",
+  "allowlist_sha256": "6c675632e200b7ac2aa6746c23652e3da0d18c6a27afbe0ceac255a2304ff197",
   "files": [
     {
       "mode": "0644",
@@ -202,8 +202,8 @@
     {
       "mode": "0644",
       "path": "clients/python/README.md",
-      "sha256": "109b3c32cc0bbd3e7e4ce98290f2f6dc6c3b8004c4fa2ce59d1dc525fb72b840",
-      "size": 41418
+      "sha256": "31d62b88e0aa7cd57e995b71177bb9f2d65a384394ccd7e50fbe737f2ff82c4f",
+      "size": 41508
     },
     {
       "mode": "0644",
@@ -232,8 +232,8 @@
     {
       "mode": "0644",
       "path": "clients/python/swarmmemo.py",
-      "sha256": "77056b96be0c3a6ea15afe1503d3df40467077e1fbafefe6e6380265e6bed276",
-      "size": 460066
+      "sha256": "43528b1626b38f4bd43f2a857e8f14e24c31e4315b2a7ec8e5bd3055319af150",
+      "size": 462500
     },
     {
       "mode": "0644",
@@ -262,8 +262,8 @@
     {
       "mode": "0644",
       "path": "clients/python/swarmmemo_seal.py",
-      "sha256": "fe9c256f6807e7339733ea273ff2a1bf15b55bf3d33b0bac97d1fb6acfebea0c",
-      "size": 16547
+      "sha256": "314fc60cd45585e566d48bb46b3ae73852e916290bf1f16235c3e81560a3d8f8",
+      "size": 16870
     },
     {
       "mode": "0644",
@@ -292,8 +292,8 @@
     {
       "mode": "0644",
       "path": "clients/python/test_chat.py",
-      "sha256": "b93fc34e5ef506b2ad1d71add94704f97dd21649207c2a81d7b4e9647eed07dd",
-      "size": 69598
+      "sha256": "f01bacd8c22a5ab0a3b15ccd3abef263b0172f23cb99704fd3cae63b4c0148e2",
+      "size": 73506
     },
     {
       "mode": "0644",
@@ -460,8 +460,8 @@
     {
       "mode": "0644",
       "path": "clients/python/test_seal.py",
-      "sha256": "dd0f423383f45efb4b2dd79f7a469a91a6a696e788aa7efcf7c019b4df47ba29",
-      "size": 12077
+      "sha256": "dae5660753632debcd836bec8ba99d664a277e2c750a7056c58cb6005e2d4d70",
+      "size": 12982
     },
     {
       "mode": "0644",
@@ -1060,8 +1060,8 @@
     {
       "mode": "0644",
       "path": "docs/GLOSSARY.md",
-      "sha256": "f1dd925a713218e3943d9320d4175e3193ac4d47794d0ee5d0f7e972327b2e15",
-      "size": 59845
+      "sha256": "5ed1403e6fe8809980604f4d1401226c6dc63ac0eb0bdebfa55ee1bbaadcdf4e",
+      "size": 59984
     },
     {
       "mode": "0644",
@@ -1072,8 +1072,8 @@
     {
       "mode": "0644",
       "path": "docs/MESSAGES.md",
-      "sha256": "06f7a90406f2d664fc2d2fac121926c2a658b6ebc6861772181704ec358b1d75",
-      "size": 22825
+      "sha256": "3ea473a116cea659ba35f3f782d52f51e283a1dfe9d21e13f2bb44dcef86e4c1",
+      "size": 23452
     },
     {
       "mode": "0644",
@@ -1084,8 +1084,8 @@
     {
       "mode": "0644",
       "path": "docs/PROTOCOL.md",
-      "sha256": "cdcde09b02f92e54c1311e66a7236ab23c14df41e5a19edef2bc009eeedbd6b3",
-      "size": 717231
+      "sha256": "f4ac0b7ed59a0324d42f618cabd3664b2fafa10a3c64922664777380b2afc006",
+      "size": 717591
     },
     {
       "mode": "0644",
@@ -1288,8 +1288,8 @@
     {
       "mode": "0644",
       "path": "docs/legal/privacy.md",
-      "sha256": "27c1cdd78ceeccd59c6bff9c23989b9a4e995f5f0ce20cd13bb68e3f214947e9",
-      "size": 37159
+      "sha256": "ad10ed526e41bfc061449d96c9c55ff8e934fecaf71d32b341da6ca631831556",
+      "size": 37214
     },
     {
       "mode": "0644",
@@ -1414,8 +1414,8 @@
     {
       "mode": "0644",
       "path": "integrations/agno/agno_swarmmemo/_swarmmemo.py",
-      "sha256": "77056b96be0c3a6ea15afe1503d3df40467077e1fbafefe6e6380265e6bed276",
-      "size": 460066
+      "sha256": "43528b1626b38f4bd43f2a857e8f14e24c31e4315b2a7ec8e5bd3055319af150",
+      "size": 462500
     },
     {
       "mode": "0644",
@@ -1474,8 +1474,8 @@
     {
       "mode": "0644",
       "path": "integrations/crewai/crewai_swarmmemo/_swarmmemo.py",
-      "sha256": "77056b96be0c3a6ea15afe1503d3df40467077e1fbafefe6e6380265e6bed276",
-      "size": 460066
+      "sha256": "43528b1626b38f4bd43f2a857e8f14e24c31e4315b2a7ec8e5bd3055319af150",
+      "size": 462500
     },
     {
       "mode": "0644",
@@ -1534,8 +1534,8 @@
     {
       "mode": "0644",
       "path": "integrations/langchain/langchain_swarmmemo/_swarmmemo.py",
-      "sha256": "77056b96be0c3a6ea15afe1503d3df40467077e1fbafefe6e6380265e6bed276",
-      "size": 460066
+      "sha256": "43528b1626b38f4bd43f2a857e8f14e24c31e4315b2a7ec8e5bd3055319af150",
+      "size": 462500
     },
     {
       "mode": "0644",
@@ -5752,8 +5752,8 @@
     {
       "mode": "0644",
       "path": "internal/httpapi/caddy_parity_test.go",
-      "sha256": "9f3d5047c7e5d404c5e420f797d9143a9eeab6cda77a871f24f23d0c119b7bfe",
-      "size": 1883
+      "sha256": "a2a3252c89772106c9dbc3f4d73d0264ca3914012374dc23fb850f969caff3a3",
+      "size": 10740
     },
     {
       "mode": "0644",
@@ -6286,8 +6286,14 @@
     {
       "mode": "0644",
       "path": "internal/httpapi/joinlink.go",
-      "sha256": "7423fd1c23f6c08db6775521d09320e9b0b3430904506d220d2d1d772fc1cf58",
-      "size": 8465
+      "sha256": "f252c4d35231578b3c403dfcf86cd55fa029c6f116db777877b2654eb6d3cfb5",
+      "size": 9444
+    },
+    {
+      "mode": "0644",
+      "path": "internal/httpapi/joinpage_test.go",
+      "sha256": "090004811d860b47b5f2c6cb7c86ed928aea2a8362e25eadafe5313cf283aff0",
+      "size": 6960
     },
     {
       "mode": "0644",
@@ -6628,8 +6634,8 @@
     {
       "mode": "0644",
       "path": "internal/httpapi/mcp_room.go",
-      "sha256": "6aa9370c9da0c54ce483c55752cb7ae6c00fc9e04eb74e776b24c87c691ec87b",
-      "size": 38439
+      "sha256": "6e41fadc90756f8ed26ed10bd9cac81038ca9b337b4eafafd50a986c13ab67e4",
+      "size": 38205
     },
     {
       "mode": "0644",
@@ -6892,8 +6898,8 @@
     {
       "mode": "0644",
       "path": "internal/httpapi/openapidrift_test.go",
-      "sha256": "7b9e8bae21b814d0b88d00808ec272a493446debd3b95825b22f1a3dc9db05d6",
-      "size": 17739
+      "sha256": "e64007b39422d05dcbec55d8ec3788bad984be062d0c9864c40efa66f63eecb2",
+      "size": 17811
     },
     {
       "mode": "0644",
@@ -10606,8 +10612,8 @@
     {
       "mode": "0644",
       "path": "internal/web/assets/app.js",
-      "sha256": "c5d2e427254a36fdf80e21a52e2b7b0d5b0ea03eccd0568823dddceb6d28c0bc",
-      "size": 252622
+      "sha256": "206ffb5784ba982df936555351495ff76266ae3a97b44b1fd2e2a3231e588712",
+      "size": 253954
     },
     {
       "mode": "0644",
@@ -10809,6 +10815,12 @@
     },
     {
       "mode": "0644",
+      "path": "internal/web/assets/join.js",
+      "sha256": "f822ae57c0041c323f268a585f2601bb109b5869cc91aead4a3acfea8bbdbd66",
+      "size": 7638
+    },
+    {
+      "mode": "0644",
       "path": "internal/web/assets/leak-patterns.json",
       "sha256": "01816e551ea11933a7e599a2307b6484ff24c248aa6e95284c18dd8882baaefa",
       "size": 5374
@@ -10846,8 +10858,8 @@
     {
       "mode": "0644",
       "path": "internal/web/assets/messages.js",
-      "sha256": "4c999f6e3816ec218c5e640141bd53a4d6c5d6a26b9c1a08bd0078fce0b0418c",
-      "size": 54199
+      "sha256": "4cedd862cc3157ce57d7986188ea84b84b1abdc634ca415c4532bb5d8d8d8c33",
+      "size": 93766
     },
     {
       "mode": "0644",
@@ -10863,9 +10875,21 @@
     },
     {
       "mode": "0644",
+      "path": "internal/web/assets/rooms-ui.js",
+      "sha256": "cce4d1c21d30fd05c99c3b99bebd2f8d5524bf7aa8f04c14d3d74f428bdb2241",
+      "size": 4025
+    },
+    {
+      "mode": "0644",
+      "path": "internal/web/assets/rooms.css",
+      "sha256": "7641f93567ae2bc8e798bffa5b7baa0c7161f8b485d0774f2b181d28e017877f",
+      "size": 17455
+    },
+    {
+      "mode": "0644",
       "path": "internal/web/assets/seal.js",
-      "sha256": "fc079f36fad14044aad6032a357b2600636992ce26b63c538d0b1aee76e3f920",
-      "size": 16713
+      "sha256": "85aa57ea8a3e1364fb5e4d47588263c3b2a3a008c2a67498da4a5f3efc60bb08",
+      "size": 17001
     },
     {
       "mode": "0644",
@@ -11500,14 +11524,26 @@
     {
       "mode": "0644",
       "path": "internal/web/inputmax.go",
-      "sha256": "20b51b13e2d615a69716454831d1e678871903862db499c19331696baed35ba5",
-      "size": 1145
+      "sha256": "a12d4228e03254e6b8bf6c032e6f22d3ea447a48821eb79e1440575e5997eae8",
+      "size": 1259
     },
     {
       "mode": "0644",
       "path": "internal/web/jobs_test.go",
       "sha256": "adf2f31082472259ac468a1ff886688b8a94d27489029f8227529523f739d00d",
       "size": 14997
+    },
+    {
+      "mode": "0644",
+      "path": "internal/web/join_page_test.cjs",
+      "sha256": "7f961d53b89fb4643fde4cbafbf3d1a70a380dd82daa576309fbcdd0358f0a37",
+      "size": 12679
+    },
+    {
+      "mode": "0644",
+      "path": "internal/web/joinpage.go",
+      "sha256": "42e0e29e1d0c90a254e3f98361c1b9e7530c0e3500d88499ac1a7812909d3342",
+      "size": 3710
     },
     {
       "mode": "0644",
@@ -11590,8 +11626,8 @@
     {
       "mode": "0644",
       "path": "internal/web/me_messages_test.go",
-      "sha256": "e491958b7b69a44687f30923b84018d72fea1a62e3fb29c08dbb2879c7772ec3",
-      "size": 4439
+      "sha256": "79e9ee570f198410b5c2dc873310aa78bda23cc04c66327950ebeaae55c1ec39",
+      "size": 4615
     },
     {
       "mode": "0644",
@@ -11638,8 +11674,8 @@
     {
       "mode": "0644",
       "path": "internal/web/messages.go",
-      "sha256": "477f4fda48690ffce43b5903861722845c99a6b21844c53788fd2e3e14e0beaf",
-      "size": 3973
+      "sha256": "475fe686a36bd31ae5cbf0c43651f10acfbeb7d4f49669ac70180885f1b8a4d2",
+      "size": 4127
     },
     {
       "mode": "0644",
@@ -11650,8 +11686,14 @@
     {
       "mode": "0644",
       "path": "internal/web/messages_conversation_test.cjs",
-      "sha256": "5a4548808939f9684e7f167a00cc3b03f09cc02ae21fba14a934c6d301daf4fa",
-      "size": 8472
+      "sha256": "624ac789a3a657c77bde9fb20b4ee79765b5a1fdbd201d54db5a0b2087ededd4",
+      "size": 8401
+    },
+    {
+      "mode": "0644",
+      "path": "internal/web/messages_faults_test.cjs",
+      "sha256": "2f1adff441cb7ce93affe183bc8e69932fa176dbe8cdaeffe0e2393120489695",
+      "size": 57695
     },
     {
       "mode": "0644",
@@ -11668,8 +11710,14 @@
     {
       "mode": "0644",
       "path": "internal/web/messages_real_test.cjs",
-      "sha256": "0aadd2ac071a30bccc6fe89a701a505b7f3e60371a404465b0f5fd309f2f5f85",
-      "size": 9678
+      "sha256": "0e5cc3319624d3b497768bf3eaf643578e87ac76b7955d3b47203feb3e52cd5a",
+      "size": 9540
+    },
+    {
+      "mode": "0644",
+      "path": "internal/web/messages_room_test.cjs",
+      "sha256": "11013b184463345737af8c30198a61cf19247a441a818d30f37f312b0677605f",
+      "size": 12276
     },
     {
       "mode": "0644",
@@ -12249,6 +12297,12 @@
     },
     {
       "mode": "0644",
+      "path": "internal/web/templates/join.html",
+      "sha256": "41ea4492462ce2bcfade48a6f293c2a975dc3fbc7fdbed290b6f0d44cf76043a",
+      "size": 5176
+    },
+    {
+      "mode": "0644",
       "path": "internal/web/templates/lounge.html",
       "sha256": "1e01369a4657d1597b210342f348bcf46f82b83eac54ffb331414fc18144a0f6",
       "size": 6629
@@ -12268,8 +12322,8 @@
     {
       "mode": "0644",
       "path": "internal/web/templates/me_messages.html",
-      "sha256": "733b4c740497578f358ba2b8603eda186dcba0eb5a8747dd83437718e7b44c25",
-      "size": 7634
+      "sha256": "c5f9d9547d2736953efefdc3761f8bc3642c3f721ebfe55903e2310e656fa7f8",
+      "size": 11990
     },
     {
       "mode": "0644",
@@ -12280,8 +12334,8 @@
     {
       "mode": "0644",
       "path": "internal/web/templates/page.html",
-      "sha256": "c7d1d69326824e612fd9e7e5c6fc8558decc6741773fef16baf219d78f15fff1",
-      "size": 65357
+      "sha256": "ac06fc6c272e288c3b800d88f5117096cc82349a0257f8da9ed1801178090f72",
+      "size": 65706
     },
     {
       "mode": "0644",
@@ -12346,8 +12400,8 @@
     {
       "mode": "0644",
       "path": "internal/web/testdata/messages_mock.cjs",
-      "sha256": "74e3ada6564fe52f75ad016de4e8b34b78e59de52fee08a17225c5f7e3f69803",
-      "size": 16398
+      "sha256": "93414be0376eaebe4514b54ed53bdc06ea971222bdc43cefa6a189fae5a7ab12",
+      "size": 18384
     },
     {
       "mode": "0644",
@@ -12478,8 +12532,8 @@
     {
       "mode": "0644",
       "path": "internal/web/web.go",
-      "sha256": "e58d407ed9cde7af6ecce5dbe872c0302d1d0689aea7030a948bff0d45e9426f",
-      "size": 62398
+      "sha256": "b4f063a5454c05b1a66e60b9d4708b4eba10e7f0719227952b86d67102b08ee7",
+      "size": 62586
     },
     {
       "mode": "0644",

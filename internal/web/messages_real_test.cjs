@@ -71,7 +71,6 @@ async function send(id, command) {
     assert.match(await pa.locator('#conversation-title').textContent(), new RegExp(b.handle));
     assert.match(await pa.locator('#conversation-badges').textContent(), /Direct/);
     assert.match(await pa.locator('#conversation-feed').textContent(), new RegExp('Hello from A ' + stamp));
-    await pa.locator('#conversation-members-panel summary').click();
     assert.match(await pa.locator('#conversation-members').textContent(), /pending/, 'B has not acted yet');
 
     // B: nothing in the active list; the request waits under Requests.
@@ -110,7 +109,6 @@ async function send(id, command) {
     // A reads B's reply, and B is now a member, not pending.
     await pa.reload();
     await read(pa, reply);
-    await pa.locator('#conversation-members-panel summary').click();
     assert.doesNotMatch(await pa.locator('#conversation-members').textContent(), /pending/);
     // A answers; B reads it.
     const again = 'Good to meet you ' + stamp;

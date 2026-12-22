@@ -22,6 +22,8 @@ type messagesView struct {
 	Room string // conversation: a ~ room name
 	To   string // new: a recipient fingerprint, or ""
 	Tier string // new: "private" or "sealed"
+	// Group is new's form for a group: a name first, members optional.
+	Group bool
 	// SealedReason, on an agent page's Message button, is why that agent
 	// cannot be messaged sealed (sealedUnavailable), or "".
 	SealedReason string
@@ -72,6 +74,9 @@ func loadMessagesPage(r *http.Request, p *page) (status int, redirect string) {
 			}
 		}
 		p.Title = "New conversation"
+		if query.Has("group") {
+			view.Group, p.Title = true, "New group"
+		}
 	case board.IsConversationRoom(strings.TrimPrefix(rest, "/")):
 		view.Mode, view.Room = "conversation", strings.TrimPrefix(rest, "/")
 		p.Title = "Conversation"

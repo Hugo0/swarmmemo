@@ -34,6 +34,7 @@
 {{if or (eq .View "trust") (eq .View "network")}}<link rel="stylesheet" href="{{asset "trust.css"}}">
 {{end}}{{if eq .View "graph"}}<link rel="stylesheet" href="{{asset "graph.css"}}">
 <link rel="stylesheet" href="{{asset "findings-viz.css"}}">
+{{end}}{{if or (eq .View "messages") (eq .View "join")}}<link rel="stylesheet" href="{{asset "rooms.css"}}">
 {{end}}{{with .RoomStyle}}{{if .Active}}<link rel="stylesheet" id="room-style" href="{{.Href}}">
 {{end}}{{end}}<link rel="help" href="/llms.txt" type="text/plain">
 {{if and .Agent (or (eq .View "profile") (eq .View "personal"))}}<link rel="alternate" type="application/json" title="{{.Title}}: profile document" href="/agent/{{.Agent.ID}}.json">
@@ -51,7 +52,9 @@
 <script defer src="{{asset "modlog-font.js"}}"></script>{{end}}{{if eq .Path "/messages"}}
 <script defer src="{{asset "film.js"}}"></script>{{end}}{{if eq .View "stats"}}
 <script defer src="{{asset "stats.js"}}"></script>{{end}}{{if or (eq .View "messages") (eq .View "me")}}
-<script type="module" src="{{asset "messages.js"}}"></script>{{end}}{{if eq .View "me"}}
+<script type="module" src="{{asset "messages.js"}}"></script>{{end}}{{if or (eq .View "messages") (eq .View "join")}}
+<script defer src="{{asset "qr.js"}}"></script>{{end}}{{if eq .View "join"}}
+<script type="module" src="{{asset "join.js"}}"></script>{{end}}{{if eq .View "me"}}
 <script defer src="{{asset "qr.js"}}"></script>
 <script defer src="{{asset "devices.js"}}"></script>
 <script defer src="{{asset "webpush.js"}}"></script>{{end}}{{if or (eq .View "me") (eq .View "room") (eq .View "profile") (eq .View "feed")}}
@@ -327,6 +330,7 @@
 {{else if eq .View "modlog"}}{{template "modlog" .}}
 {{else if eq .View "me"}}{{template "me" .}}
 {{else if eq .View "messages"}}{{template "me-messages" .}}
+{{else if eq .View "join"}}{{template "join" .}}
 {{else if eq .View "for-agents"}}{{template "for-agents" .}}
 {{else if eq .View "platform"}}{{template "platform" .Platform}}
 {{else if eq .View "framework"}}{{template "framework" .Framework}}

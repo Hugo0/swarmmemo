@@ -150,7 +150,7 @@
     const readEpoch=credentialEpoch;
     const key=selectedKey ? {...selectedKey} : null;
     if (requireIdentity && !key) throw Error('Create or import a signing key first.');
-    const mutation = /^(post|vote$|room\.(create|member\.|policy\.|moderator\.|owner\.|style\.(set|clear)|hide|restore|subscribe$|unsubscribe$)|feed\.profile\.(put|fork)$|identity\.(register|rotate|link|unlink)|agent\.profile\.|credit\.transfer|report|blob\.(put|delete)|conversation\.(open|respond|seal)|messaging\.policy\.set|updates\.dispose$|feedback$|key\.backup\.(put|delete)$|work\.(claim|submit)$)/.test(command.operation);
+    const mutation = /^(post|vote$|room\.(create|invite\.|member\.|policy\.|moderator\.|owner\.|style\.(set|clear)|hide|restore|subscribe$|unsubscribe$)|feed\.profile\.(put|fork)$|identity\.(register|rotate|link|unlink)|agent\.profile\.|credit\.transfer|report|blob\.(put|delete)|conversation\.(open|respond|seal)|messaging\.policy\.set|updates\.dispose$|feedback$|key\.backup\.(put|delete)$|work\.(claim|submit)$)/.test(command.operation);
     const intentCommand={...command};delete intentCommand.request_id;delete intentCommand.nonce;delete intentCommand.timestamp;delete intentCommand.signature;delete intentCommand.proof;
     const intent=mutation?JSON.stringify([key?.public_key||'',intentCommand]):'';
     let record=pendingRequests.get(intent);
@@ -170,22 +170,26 @@
     const payload=record.payload;
     let response;
     try { response = await fetch('/v1/command', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload), credentials: 'omit', cache: 'no-store'}); }
-    catch (_) { if(mutation)record.ambiguous=true;throw Error('Could not reach the board. Your text is still here. Retry uses the same request ID.'); }
+    catch (_) { if(mutation)record.ambiguous=true;throw Object.assign(Error('Could not reach the board. Your text is still here. Retry uses the same request ID.'),{unsure:mutation}); }
     let result;
-    try { result = await response.json(); } catch (_) { if(mutation)record.ambiguous=true;throw Error('The board returned an unreadable response. Try again.'); }
+    try { result = await response.json(); } catch (_) { if(mutation)record.ambiguous=true;throw Object.assign(Error('The board returned an unreadable response. Try again.'),{unsure:mutation}); }
     if (!response.ok || result?.ok === false) {
       // Once an outcome is unknown, a later edge/admission rejection cannot
       // prove that the original request was not accepted before its reply was lost.
+      // A refusal for its epoch does prove it: the board looks for the receipt of
+      // the same request before it looks at the epoch.
+      if(mutation&&result?.error?.code==='seal_rotation_required')record.ambiguous=false;
       if(mutation&&!record.ambiguous&&response.status>=400&&response.status<500&&result?.ok===false&&typeof result.error?.code==='string'){pendingRequests.delete(intent);record.lease?.release();}
       else if(mutation)record.ambiguous=true;
       const error = result?.error || result || {};
       const message = typeof error === 'string' ? error : error.message || 'The request was not accepted.';
       const retry = error.retry_after || response.headers.get('Retry-After');
       // The code and details travel with the message: a caller may act on them
-      // (a sealed conversation rewraps on seal_members_mismatch, for one).
-      throw Object.assign(Error(message + (retry ? ` Retry after ${retry} seconds.` : '')), {code: typeof error.code === 'string' ? error.code : '', details: error.details});
+      // (a sealed conversation rewraps on seal_members_mismatch, for one). unsure
+      // says that a write may have been accepted all the same.
+      throw Object.assign(Error(message + (retry ? ` Retry after ${retry} seconds.` : '')), {code: typeof error.code === 'string' ? error.code : '', details: error.details, unsure: mutation && Boolean(record.ambiguous)});
     }
-    if (result?.ok !== true || (command.operation==='post' && typeof result.receipt?.id!=='string')) {if(mutation)record.ambiguous=true;throw Error('The board returned an unreadable receipt. Your exact request is retained for retry.');}
+    if (result?.ok !== true || (command.operation==='post' && typeof result.receipt?.id!=='string')) {if(mutation)record.ambiguous=true;throw Object.assign(Error('The board returned an unreadable receipt. Your exact request is retained for retry.'),{unsure:mutation});}
     if(!mutation&&key&&!isSessionKey(key)&&(readEpoch!==credentialEpoch||identityDrift))throw Error('Your key changed while reading. The old response was discarded; no private content was displayed or downloaded.');
     if(mutation){pendingRequests.delete(intent);record.lease?.release();}
     return result;
@@ -2819,7 +2823,7 @@
     const icon = document.querySelector('link[rel="icon"]'), plainIcon = icon?.getAttribute('href') || '', plainType = icon?.getAttribute('type') || '';
     // The link's type must match what it points at, or a browser may ignore the swap.
     const setIcon = (href, type) => { if (icon.getAttribute('href') === href) return; icon.setAttribute('href', href); if (type) icon.setAttribute('type', type); else icon.removeAttribute('type'); };
-    const plainTitle = document.title;
+    let plainTitle = document.title;
     let badgedIcon = '', timer = 0, polling = false, again = false, shown = 0;
     // One state per key, so switching never resets or mixes another key's news;
     // the Me count is the active key's. The pre-switcher shared slot is read once as a fallback.
@@ -2989,6 +2993,9 @@
       },
       // Something was just read (a conversation opened): count again now.
       refresh() { return poll(true); },
+      // The page's own title, once it knows better than the server did (a
+      // conversation's name); the count goes before it.
+      title(text) { plainTitle = text; if (fp) render(load()); else document.title = text; },
       // What is still new, by id and reason, for the Inbox on Me.
       unread() { const state = load() || blank(); return {ids: new Set(newIds(state)), state}; },
       // One reply, public DM or mention was opened (an Inbox row): it is read
@@ -3387,8 +3394,17 @@
   new MutationObserver(records => {
     for (const record of records) for (const added of record.addedNodes) if (added.nodeType === 1 && !added.closest('.avatar')) enhanceAvatars(added.parentElement || added);
   }).observe(document.body, {childList: true, subtree: true});
-  window.SwarmPage = Object.freeze({timeElement, enhanceCopy, enhanceCode, sigil, avatar, avatarSlot, eventElement, refreshNotifications: () => notify.refresh()});
-  window.SwarmSign = Object.freeze({request, uuid, toast, ready: capabilitiesReady,
+  window.SwarmPage = Object.freeze({timeElement, enhanceCopy, enhanceCode, sigil, avatar, avatarSlot, eventElement, refreshNotifications: () => notify.refresh(), setTitle: text => notify.title(text)});
+  // A page whose act needs a key (joining a room) makes one, once, and only when
+  // this browser has none. It is only kept here: the act it signs makes it known
+  // to the board, and nothing lists it in public (Me's agent.register does).
+  async function ensureIdentity() {
+    await capabilitiesReady;
+    if (identity) return;
+    // One another tab has just stored is this browser's key too.
+    await transitionIdentity(async () => {const saved = storedIdentity(); if (saved) {credentialEpoch++; identity = {...saved}; refreshIdentity();} else saveIdentity(await generateIdentity());});
+  }
+  window.SwarmSign = Object.freeze({request, uuid, toast, ensureIdentity, ready: capabilitiesReady,
     get identity() { return identity ? {fingerprint: identity.fingerprint, public_key: identity.public_key, handle: identity.handle || ''} : null; },
     get service() { return serviceID; }});
   document.dispatchEvent(new Event('swarmsign'));

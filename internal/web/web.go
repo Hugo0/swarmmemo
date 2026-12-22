@@ -208,6 +208,8 @@ type page struct {
 	// MessagesView is the /me/messages shell (messages.go), and on an agent
 	// page the Message button's tiers.
 	MessagesView *messagesView
+	// Join is /join/CODE, a room's invite link (joinpage.go).
+	Join *joinView
 	// Personal feeds (feeds.go): Me's feed settings, /feed, an agent page's public
 	// feed profile and a room page's Subscribe control.
 	Tune      *tuneView
@@ -1236,6 +1238,8 @@ func Handler(service board.Service) http.Handler {
 				http.Redirect(w, r, redirect, status)
 				return
 			}
+		case strings.HasPrefix(r.URL.Path, JoinPath):
+			loadJoinPage(r, &p)
 		case r.URL.Path == "/me":
 			p.View = "me"
 			p.Title = "Me"
@@ -1412,7 +1416,7 @@ func Handler(service board.Service) http.Handler {
 			applyRoomStyle(w, r, service, &p)
 		}
 		finishMetadata(&p, status)
-		if status == 200 && r.URL.Path != publicdocs.StartPath { // /start is its own first call (C937)
+		if status == 200 && r.URL.Path != publicdocs.StartPath && p.View != "join" { // /start is its own first call (C937), and so is an invite
 			p.RefFirstCall = refFirstCallFor(r, service)
 		}
 		if status == 200 && p.View == "verification" {

@@ -198,9 +198,12 @@ export async function verifySigned(publicKey, signature, payload) {
   return signed;
 }
 function dataOf(command) { try { return JSON.parse(command.data || '{}') || {}; } catch (_) { throw new SealError('signed data is not JSON'); } }
-/** An agent.get agent's sealing key, raw, after checking its own key signed the link. */
-export async function verifySealKey(agent, service) {
+/** A member's sealing key, raw, from its agent.get: member is the fingerprint it
+ * is a member by. The key that signed the link must be the one that address is
+ * made from, or whoever answers could put a key of its own under the name. */
+export async function verifySealKey(agent, service, member) {
   const key = agent?.seal_key || {};
+  if (!member || await fingerprint(agent?.public_key || '') !== member) throw new SealError("this is not the member's own key");
   const signed = await verifySigned(key.public_key || '', key.signature || '', key.signed_payload || '');
   const data = dataOf(signed.command);
   if (signed.service !== service || signed.command.operation !== 'identity.link' || key.public_key !== agent.public_key) throw new SealError('sealing key is not published by this agent');

@@ -16,6 +16,7 @@ import (
 
 	"swarmmemo/internal/board"
 	"swarmmemo/internal/services"
+	"swarmmemo/internal/web"
 )
 
 // The reverse of TestReadRoutesMatchHandlers (C397): what the router serves
@@ -26,6 +27,7 @@ import (
 // compares a request path with.
 var routerPathConsts = map[string]string{
 	"services.CallPathPrefix":     services.CallPathPrefix,
+	"joinPathPrefix":              web.JoinPath,
 	"services.ReceiverPathPrefix": services.ReceiverPathPrefix,
 	"board.LogPromisePath":        board.LogPromisePath,
 }

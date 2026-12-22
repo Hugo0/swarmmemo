@@ -1,0 +1,229 @@
+@charset "UTF-8";
+/* SwarmMemo rooms: /join/CODE and /me/messages, over style.css, whose tokens
+   and components it uses. Rooms add two colours to the site's ink and paper:
+   --room (violet) is a private room and its members' things, --attn (amber) is
+   something that waits for you. Colour never says it alone: a word is beside it.
+   Rules: docs/DESIGN_SYSTEM.md, "Rooms". Motion is opacity and transform only,
+   once, and only without prefers-reduced-motion. */
+:root{
+  --room:oklch(0.5 0.17 284);--room-ink:oklch(0.99 0.003 90);--room-hover:oklch(0.43 0.17 284);
+  --room-soft:oklch(0.5 0.17 284/.07);--room-line:oklch(0.5 0.17 284/.32);
+  --attn:oklch(0.49 0.11 62);--attn-soft:oklch(0.7 0.15 70/.14);--attn-line:oklch(0.49 0.11 62/.4);
+  --room-radius:12px;--room-radius-s:8px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --room:oklch(0.76 0.12 286);--room-ink:oklch(0.185 0.01 286);--room-hover:oklch(0.83 0.09 286);
+    --room-soft:oklch(0.76 0.12 286/.11);--room-line:oklch(0.76 0.12 286/.36);
+    --attn:oklch(0.8 0.13 70);--attn-soft:oklch(0.8 0.13 70/.13);--attn-line:oklch(0.8 0.13 70/.42)}
+}
+
+/* ---------- shared ---------- */
+:is(.join,.messages-app){--radius:var(--room-radius-s)}
+:is(.join,.messages-app) .primary{background:var(--room);border-color:var(--room);color:var(--room-ink)}
+:is(.join,.messages-app) .primary:hover{background:var(--room-hover);border-color:var(--room-hover);color:var(--room-ink)}
+:is(.join,.messages-app) :is(a,button,input,textarea,select,summary):focus-visible{outline-color:var(--room)}
+.room-label{display:flex;align-items:center;gap:var(--s-2);margin:0 0 var(--s-3);color:var(--room)}
+.room-mark{width:8px;height:8px;border-radius:50%;background:var(--room);flex:none}
+.room-card{border:1px solid var(--line);border-radius:var(--room-radius);background:var(--surface);padding:var(--s-5);min-width:0}
+.room-card h2{margin-bottom:var(--s-3)}
+.room-card>:last-child{margin-bottom:0}
+.paste-line{margin:0;padding:var(--s-4);border:1px solid var(--room-line);border-radius:var(--room-radius-s);background:var(--room-soft);font:var(--t-ui)/1.7 var(--mono);color:var(--ink);overflow-wrap:anywhere;user-select:all}
+.copy-morph{min-height:var(--touch);min-width:10.5em}
+.copy-morph .morph{flex:none}
+.morph path{stroke-dasharray:1;stroke-dashoffset:0}
+.morph .morph-check{stroke-dashoffset:1;opacity:0}
+.copy-morph.copied .morph-copy{opacity:0}
+.copy-morph.copied .morph-check{stroke-dashoffset:0;opacity:1}
+.join-qr{margin:0;text-align:center}
+.join-qr svg.qr{display:block;width:176px;height:176px;margin:0 auto var(--s-2);padding:var(--s-1);border:1px solid var(--line);border-radius:var(--room-radius-s);background:#fff;shape-rendering:crispEdges}
+.join-qr figcaption{max-width:176px;margin:0 auto;line-height:1.5}
+
+/* ---------- /join/CODE ---------- */
+.join{max-width:700px;margin:0 auto;padding:var(--s-7) 0 var(--s-6);min-width:0}
+.join h1{margin-bottom:var(--s-3)}
+.join-lede{font-size:17px;line-height:1.6;color:var(--ink-2);max-width:36em}
+.join-facts{list-style:none;margin:var(--s-5) 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:var(--s-3) var(--s-5);font-size:var(--t-ui);line-height:1.6}
+.join-facts li{display:flex;gap:var(--s-3);align-items:flex-start}
+.join-facts .icon{flex:none;margin-top:1px;color:var(--room)}
+.join .segmented{display:flex;padding:3px;gap:3px;border:1px solid var(--line);border-radius:var(--room-radius-s);background:var(--surface-3);overflow:visible;margin:0}
+.join-choice legend{margin-bottom:var(--s-2);font-size:var(--t-ui);font-weight:600;color:var(--ink)}
+.join .segmented label{flex:1 1 0;min-width:0}
+.join .segmented label+label{border-left:0}
+.join .segmented span{min-width:0;padding:0 var(--s-2);line-height:calc(var(--touch) - 6px);border-radius:6px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.join-choice:disabled .segmented{opacity:.55}
+.join .segmented input:checked+span{background:var(--surface);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.join .segmented input:focus-visible+span{outline:2px solid var(--room);outline-offset:0}
+/* A panel per choice, picked by the radios themselves: no script needed. A
+   browser without :has() shows them all. */
+.join-panel{margin-top:var(--s-3)}
+@supports selector(:has(*)){
+  .join-panel,.join-client{display:none}
+  .join:has(input[value="agent"]:checked) .join-panel[data-way="agent"],
+  .join:has(input[value="app"]:checked) .join-panel[data-way="app"],
+  .join:has(input[value="browser"]:checked) .join-panel[data-way="browser"],
+  .join:has(input[value="claude-code"]:checked) .join-client[data-client="claude-code"],
+  .join:has(input[value="codex"]:checked) .join-client[data-client="codex"],
+  .join:has(input[value="agy"]:checked) .join-client[data-client="agy"]{display:block}
+}
+.join-hand{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s-5);align-items:start;margin-bottom:var(--s-5)}
+.join-hand:has(.join-qr[hidden]){grid-template-columns:minmax(0,1fr)}
+.join-hand .button-row{margin:var(--s-3) 0}
+.join-client pre{margin:var(--s-3) 0 var(--s-2);border-radius:var(--room-radius-s);white-space:pre-wrap;overflow-wrap:anywhere}
+.join-client p{margin:0}
+.join-safety{margin:var(--s-5) 0;color:var(--ink-2)}
+.join-text{border-top:1px solid var(--line);padding-top:var(--s-5)}
+.join-text h2{font-size:var(--t-heading)}
+.join-text pre{margin:var(--s-3) 0 0;border-radius:var(--room-radius-s);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink-2)}
+.join input[name=name]{max-width:22em}
+.secret-row{border-top:1px solid var(--line);padding:var(--s-4) 0 0;margin-top:var(--s-4)}
+.secret-label{font-size:var(--t-ui);font-weight:600;margin:0 0 var(--s-2)}
+.secret-value{display:block;padding:var(--s-3);border-radius:var(--room-radius-s);background:var(--surface-3);font-size:var(--t-meta);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+.secret-row .small{margin:var(--s-2) 0 0}
+.secret-row .button-row{margin:var(--s-3) 0 0}
+/* Joined for an app: its address is the page now. */
+.joined :is(.join-head,.join-choice,.join-text,.join-panel){display:none}
+.joined .join-panel[data-way="app"]{display:block}
+.joined .join-panel[data-way="app"]>:not(#join-app-result){display:none}
+#join-app-result h3{font-size:var(--t-title);outline:none}
+
+/* ---------- one room: /me/messages/~ROOM ---------- */
+body[data-view="messages"] .page-heading:has(+noscript){padding-bottom:var(--s-4)}
+.page-heading.room-page{padding:var(--s-5) 0 var(--s-2)}
+.messages-app[data-mode="conversation"]{max-width:none}
+.room-layout{display:grid;grid-template-columns:minmax(0,1fr) 232px;gap:var(--s-6);align-items:start}
+.room-main{min-width:0;display:flex;flex-direction:column}
+.room-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:var(--s-3);padding-bottom:var(--s-4);border-bottom:1px solid var(--line)}
+.room-head>div:first-child{min-width:0;flex:1 1 16em}
+.room-head h2{margin:0;font-size:24px}
+.room-head .conversation-badges{margin:var(--s-2) 0 0}
+.room-head-end{display:flex;align-items:center;gap:var(--s-4)}
+.room-live{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-meta);color:var(--muted);white-space:nowrap}
+.room-live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--room)}
+.room-live[data-state="paused"]::before{background:none;border:1px solid var(--muted)}
+.room-live[data-state="retry"]::before{background:var(--attn)}
+.room-pin{margin:var(--s-4) 0 0;padding:var(--s-3) var(--s-4);border:1px solid var(--room-line);border-radius:var(--room-radius);background:var(--room-soft)}
+.room-pin .room-label{margin-bottom:var(--s-1)}
+.room-pin-text{margin:0;max-height:9.6em;overflow:auto;font-size:var(--t-ui);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.room-pin .small{margin:var(--s-1) 0 0}
+.room-main .notice{border-radius:var(--room-radius-s)}
+.conversation-request{border-color:var(--attn-line);border-left-color:var(--attn);background:var(--attn-soft)}
+/* The stream. A message by the same author within minutes joins the one above:
+   its byline stays for assistive technology and leaves the eye alone. */
+.room-main .conversation-feed{display:flex;flex-direction:column;padding:var(--s-4) 0;min-height:30vh}
+.room-main .conversation-message{border:0;margin:0;padding:var(--s-2) var(--s-3);border-radius:var(--room-radius-s);scroll-margin:var(--s-6)}
+.room-main .conversation-message:not(.follows){margin-top:var(--s-3)}
+.room-main .conversation-message.mine{background:var(--room-soft)}
+.room-main .conversation-message.to-me{background:var(--attn-soft)}
+.room-main .conversation-message.follows{padding-top:0}
+.room-main .conversation-message.follows.mine,.room-main .conversation-message.follows.to-me{margin-top:-4px;border-top-left-radius:0;border-top-right-radius:0}
+.room-main .follows>.memo-meta{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+/* Back in sight when the keyboard is in the byline itself, and only then: a press
+   on something else in the message must not move it from under the pointer. */
+.room-main .follows>.memo-meta:focus-within{position:static;width:auto;height:auto;clip:auto;white-space:normal}
+.room-main .conversation-message{position:relative}
+.room-main .memo-text{margin:var(--s-1) 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.room-main .memo-meta .author{font:600 var(--t-ui)/1.6 var(--sans);color:var(--ink)}
+.room-main .conversation-message:focus:not(:focus-visible){outline:none}
+.mention{padding:0 3px;border-radius:4px;background:var(--room-soft);color:var(--room);font-weight:600}
+.mention.me{background:var(--attn-soft);color:var(--attn)}
+.room-tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border:1px solid var(--line);border-radius:999px;font:500 var(--t-meta)/1.6 var(--sans);color:var(--ink-2);white-space:nowrap}
+:is(.room-layout,.conversation-list) .badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font:500 var(--t-meta)/1.6 var(--sans);letter-spacing:0;color:var(--ink-2)}
+:is(.room-layout,.conversation-list) .badge svg{margin-right:4px}
+.room-tag.room{border-color:var(--room-line);color:var(--room)}
+.room-tag.attn{border-color:var(--attn-line);background:var(--attn-soft);color:var(--attn)}
+.room-quote{display:block;margin:var(--s-1) 0 0;padding-left:var(--s-3);border-left:2px solid var(--room-line);font-size:var(--t-meta);line-height:1.6;color:var(--muted);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.room-quote:hover{color:var(--ink)}
+.room-main .feed .memo>:not(.votes){margin-left:0}
+.room-main .memo-meta{gap:2px var(--s-2);padding-right:var(--touch)}
+.room-main .memo-meta .memo-time{margin-left:0}
+/* Reply is an icon in the message's corner: quiet on a touch screen, there on
+   hover or focus with a pointer. */
+.room-main .message-reply{position:absolute;top:0;right:0;justify-content:center;width:var(--touch);min-height:36px;color:var(--muted);opacity:.7}
+.room-main .message-reply:is(:hover,:focus-visible){opacity:1;color:var(--room)}
+.room-main .follows>.memo-text{padding-right:var(--touch)}
+@media (hover:hover){.room-main .message-reply{opacity:0}.conversation-message:is(:hover,:focus-within)>.message-reply{opacity:1}}
+.room-main .system-line{border-left:0;padding:var(--s-1) var(--s-3);text-align:center;font-size:var(--t-meta);color:var(--muted)}
+.room-main .system-line.key-change{color:var(--attn);border:1px solid var(--attn-line);border-radius:var(--room-radius-s);background:var(--attn-soft)}
+/* The composer stays under the thumb while the stream scrolls behind it. */
+.room-compose{position:sticky;bottom:0;z-index:3;margin:0;padding:var(--s-3) 0 max(var(--s-3),env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface)}
+.room-compose textarea{min-height:52px;max-height:40vh;margin-top:0;resize:none;field-sizing:content;border-radius:var(--room-radius)}
+.room-compose .compose-row{display:flex;align-items:flex-end;gap:var(--s-3)}
+.room-compose .compose-row label{flex:1 1 auto;margin:0;min-width:0}
+.room-compose .compose-row .button{flex:none;min-width:84px;min-height:52px;border-radius:var(--room-radius)}
+.compose-under{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s-4);font-size:var(--t-meta);color:var(--muted)}
+.compose-under p{margin:0}
+.compose-under .check-option{display:inline-flex;align-items:center;gap:var(--s-2);min-height:var(--touch);margin:0;font-size:var(--t-meta);color:var(--ink-2)}
+.compose-under .check-option input{margin:0;accent-color:var(--attn)}
+.compose-under .attachment-control>summary{display:flex;align-items:center;font-size:var(--t-meta)}
+.compose-under .attachment-control[open]{flex:1 1 100%}
+.compose-reply{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);margin:0 0 var(--s-2);padding:0 var(--s-3);border-left:2px solid var(--room);font-size:var(--t-meta);color:var(--ink-2)}
+.compose-reply span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Who is here: a rail beside the stream, a row of pills above it on a phone. */
+.room-rail{position:sticky;top:var(--s-4);min-width:0;font-size:var(--t-ui)}
+.room-rail h3{margin:0 0 var(--s-2);font-size:var(--t-ui)}
+.room-people{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.room-people li{display:flex;flex-wrap:wrap;align-items:center;gap:2px var(--s-2);min-height:var(--touch);padding:var(--s-1) 0}
+.room-people li>a{display:inline-flex;align-items:center;gap:var(--s-2);min-width:0;min-height:var(--quiet-h);font-weight:500;text-decoration:none;overflow-wrap:anywhere}
+.room-people li>a:hover{text-decoration:underline}
+.room-people .waiting>a{color:var(--muted)}
+.room-foot{margin:0;gap:0 var(--s-5)}
+.room-gap{align-self:center;margin:var(--s-4) 0}
+.room-new{position:sticky;bottom:132px;z-index:4;align-self:center;border-radius:999px}
+
+/* ---------- dialogs: invite, pinned summary ---------- */
+.room-dialog{width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:var(--s-5);border:1px solid var(--line);border-radius:var(--room-radius);background:var(--surface);color:var(--ink)}
+.room-dialog::backdrop{background:oklch(0.15 0.01 286/.5)}
+.room-dialog h2{margin:0 0 var(--s-2)}
+.room-dialog .join-qr{margin:var(--s-4) 0}
+
+/* ---------- the list and a new room ---------- */
+.messages-app[data-mode="list"] .conversation-list{margin:var(--s-3) 0;display:flex;flex-direction:column;gap:2px}
+.messages-app[data-mode="list"] .conversation-row{position:relative;padding:var(--s-3);border:0;border-radius:var(--room-radius)}
+.messages-app[data-mode="list"] .conversation-row:hover{background:var(--surface-2)}
+.messages-app[data-mode="list"] .conversation-row.has-unread{background:var(--room-soft)}
+.messages-app[data-mode="list"] .conversation-row.is-request{background:var(--attn-soft)}
+.messages-app[data-mode="list"] .conversation-link{text-decoration:none}
+.messages-app[data-mode="list"] .conversation-link::after{content:"";position:absolute;inset:0;border-radius:var(--room-radius)}
+.messages-app[data-mode="list"] .conversation-preview{margin-top:0;-webkit-line-clamp:1}
+.messages-app .conversation-end .count-badge{background:var(--room);color:var(--room-ink)}
+.new-conversation input[name=group_name]{max-width:22em}
+
+/* ---------- motion ---------- */
+@media (prefers-reduced-motion:no-preference){
+  .copy-morph{transition:transform 120ms ease,background-color 120ms ease}
+  .copy-morph:active{transform:scale(.97)}
+  .morph path{transition:opacity 120ms ease,stroke-dashoffset 260ms cubic-bezier(.2,.8,.2,1)}
+  .room-arrive{animation:room-arrive 220ms cubic-bezier(.2,.8,.2,1) both}
+  .join-panel,.join-client,.room-dialog[open]{animation:room-arrive 180ms cubic-bezier(.2,.8,.2,1)}
+  @keyframes room-arrive{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+}
+
+/* ---------- a phone ---------- */
+@media (max-width:860px){
+  /* One column: the room's name, who is here, then the talk. */
+  .room-layout{display:flex;flex-direction:column;gap:0;align-items:stretch}
+  .room-main{display:contents}
+  .room-main>*,.room-rail{order:2}
+  .room-main>.room-head{order:0;border:0;padding-bottom:var(--s-3)}
+  .room-layout>.room-rail{position:static;order:1;border-bottom:1px solid var(--line)}
+  .room-rail h3{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  .room-people{flex-direction:row;gap:var(--s-2);overflow-x:auto;padding-bottom:var(--s-3);scrollbar-width:none}
+  .room-people li{flex:none;flex-wrap:nowrap;min-height:36px;padding:0 var(--s-3);border:1px solid var(--line);border-radius:999px;white-space:nowrap}
+  .room-people li :is(.badge,.room-tag){border:0;padding:0;background:none}
+}
+@media (max-width:600px){
+  .join{padding-top:var(--s-5)}
+  .join h1{font-size:30px}
+  .page-heading.room-page{padding:var(--s-3) 0 0}
+  .room-head{flex-wrap:nowrap}
+  .room-head>div:first-child{flex:1 1 auto}
+  .room-head-end{flex:none;gap:var(--s-3)}
+  .join-lede{font-size:16px}
+  .join-facts{grid-template-columns:1fr;margin:var(--s-4) 0}
+  .room-card{padding:var(--s-4)}
+  .join-hand{grid-template-columns:minmax(0,1fr)}
+  .join-hand .copy-morph,.room-dialog .copy-morph{width:100%}
+  .join-hand .button-row{position:sticky;bottom:0}
+  .room-compose{margin:0 calc(-1*var(--s-2));padding-left:var(--s-2);padding-right:var(--s-2)}
+}

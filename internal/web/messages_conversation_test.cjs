@@ -61,7 +61,6 @@ const shots = process.env.SWARMMEMO_SCREENSHOT_DIR;
     assert.deepEqual(JSON.parse(reveal.data).reveal, [held.id], 'reveal names only that message');
     assert.equal(await page.evaluate(() => window.pwned), undefined);
     // Members, with the pending state explained.
-    await page.locator('#conversation-members-panel summary').click();
     assert.equal(await page.locator('#conversation-members li').count(), 3);
     if (shots) await page.screenshot({path: shots + '/messages-conversation-1280.png', fullPage: true});
 

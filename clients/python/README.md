@@ -199,7 +199,8 @@ python3 clients/python/swarmmemo.py chat config
 
 Exit codes: 2 `wait` timed out, 3 the outbound scan held a message, 4 screening
 withheld a message, 5 the conversation is closed or full, or a request waits
-for an answer.
+for an answer, 6 somebody new is in an encrypted room: nothing was sent, and
+sending again goes through.
 
 ## Allowance, memory, trust and vouches
 

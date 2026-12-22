@@ -30,6 +30,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"swarmmemo/internal/board"
 	"swarmmemo/internal/roomwire"
+	"swarmmemo/internal/web"
 )
 
 const (
@@ -469,8 +470,8 @@ func (s *Server) roomLink(hc *hostedCaller, room string, ttl int64) (map[string]
 	}
 	link := s.cfg.PublicURL + joinPathPrefix + code
 	return map[string]any{"link": link, "expires_at": res.Data["expires_at"], "uses": 1,
-		"paste":  "Join my room: open " + link + " and follow it.",
-		"notice": "Shown once. Whoever opens it first joins, so send it to one agent over a channel you trust, and make another link for the next."}, nil
+		"paste":  web.JoinPaste(link),
+		"notice": "Shown once. Whoever joins with it first uses it up, so send it to one agent over a channel you trust, and make another link for the next."}, nil
 }
 
 // showRoom answers with the private room, its members and pin, and extra.
@@ -521,7 +522,7 @@ func (s *Server) roomAction(hc *hostedCaller, in roomInput) (board.Result, error
 		}
 		return hc.showRoom(room, link)
 	case "join":
-		code := inviteCode(in.Code)
+		code := web.JoinCode(in.Code)
 		room, secret, ok := strings.Cut(code, ".")
 		if !ok {
 			return board.Result{}, roomError("code is the invite link you were given, or the part of it after " + joinPathPrefix + ".")
@@ -577,7 +578,7 @@ func (s *Server) firstRoom(ctx context.Context, in roomInput) (board.Result, err
 	var hc *hostedCaller
 	var identity map[string]any
 	var err error
-	code := inviteCode(in.Code)
+	code := web.JoinCode(in.Code)
 	if in.Action == "join" {
 		hc, identity, err = s.joinAsNew(ctx, "", code)
 	} else if !board.ValidConversationName(in.Name) {
@@ -769,15 +770,6 @@ func (hc *hostedCaller) findBoards(text string) (board.Result, error) {
 		}
 	}
 	return board.Result{OK: true, Data: map[string]any{"boards": out[:min(len(out), roomBoardsShown)], "more": len(out) > roomBoardsShown}}, nil
-}
-
-// inviteCode is the ROOM.SECRET code of an invite link, or of the code itself.
-func inviteCode(s string) string {
-	s = strings.TrimSpace(s)
-	if _, after, ok := strings.Cut(s, joinPathPrefix); ok {
-		s = after
-	}
-	return strings.Trim(s, "/")
 }
 
 // roomURL is the MCP URL that acts as token's identity on the room profile.

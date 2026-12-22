@@ -882,6 +882,64 @@ class LiveChatTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("has no sealing key", err)
 
+        # Another key: a board that answers for carol with bob's key, which bob did
+        # sign, and lists its kid for her, gets no epoch wrapped for it.
+        real, sent = memo.Client.command, []
+        his = self.api("alice").command("agent.get", target=self.fp("bob"))["agent"]
+
+        def swapping(client, operation, **fields):
+            if operation in ("post", "conversation.seal"): sent.append(operation)
+            if operation == "agent.get" and fields.get("target") == self.fp("carol"): return {"ok": True, "agent": {**his, "id": self.fp("carol")}}
+            res = real(client, operation, **fields)
+            for m in ((res.get("data") or {}).get("conversation") or {}).get("members") or []:
+                if m["agent"] == self.fp("carol"): m["seal_kid"] = his["seal_key"]["kid"]
+            return res
+        with patch.object(memo.Client, "command", swapping):
+            code, out, err = self.cli("alice", "send", room, "-", stdin="for carol only")
+        self.assertEqual((code, sent), (1, []), out + err)
+        self.assertIn("no sealing key this client can verify", err)
+        self.ok("alice", "read", room)  # her key is as it was, and seen so
+
+        # A member the board makes up for one answer is named before anything is
+        # sealed for them (bob has left; the board says he is here).
+        def phantom(client, operation, **fields):
+            if operation in ("post", "conversation.seal"):
+                sent.append(operation)
+                return {"ok": True, "receipt": {"id": "0" * 32}, "data": {}}
+            res = real(client, operation, **fields)
+            conv = (res.get("data") or {}).get("conversation")
+            if conv: conv["members"] = [m for m in conv["members"] if m["agent"] != self.fp("bob")] + [{"agent": self.fp("bob"), "state": "active", "role": "member", "seal_kid": his["seal_key"]["kid"]}]
+            return res
+        with patch.object(memo.Client, "command", phantom):
+            code, out, err = self.cli("alice", "send", room, "-", stdin="who reads this")
+            self.assertEqual((code, sent), (6, []), out + err)
+            self.assertIn(f"* {self.fp('bob')[:16]} joined; safety number", out)
+            self.assertIn("Nothing was sent. Send again if that is right.", err)
+            # Stopped once: whoever sends again has seen the name.
+            self.assertIn("wrapped for 3 members", self.ok("alice", "send", room, "-", stdin="who reads this"))
+        self.assertEqual(sent, ["conversation.seal", "post"])
+        self.assertIn(f"* {self.fp('bob')[:16]} left", self.ok("alice", "read", room))
+
+        # A foreign key a client once took for carol's does not stay: the next
+        # message says her key changed, and only she can read it.
+        held = self.work / "alice" / ".swarmmemo" / "chat" / (room + ".json")
+        state = json.loads(held.read_text())
+        state["members"][self.fp("carol")] = his["seal_key"]["kid"]
+        held.write_text(json.dumps(state))
+        out = self.ok("alice", "send", room, "-", stdin="hers again")
+        self.assertIn(f"* {self.fp('carol')[:16]} changed sealing key; safety number", out)
+        self.assertIn("hers again", self.ok("carol", "read", room))
+
+        # A new sealed group the board opens as a readable one gets no title.
+        def opens_readable(client, operation, **fields):
+            if operation == "post": sent.append("cleartext")
+            if operation == "conversation.open": fields["data"] = fields["data"].replace('"sealed":true', '"sealed":false')
+            return real(client, operation, **fields)
+        with patch.object(memo.Client, "command", opens_readable):
+            code, out, err = self.cli("alice", "new", "--sealed", "--with", self.fp("carol"), "--title", "for carol only")
+        self.assertEqual((code, "cleartext" in sent), (1, False), out + err)
+        self.assertIn("did not open so", err)
+
         # Downgrade: a board that says the room is not sealed gets no cleartext.
         real = memo.Client.command
         posts = []
@@ -993,7 +1051,7 @@ class ChatAttachTests(TempHome):
         board, key = FakeBoard(), seal.new_epoch_key()
         paths = self.files(b"secret plan")
         chat, _, _ = self.chat(board, "send", ROOM, "-", "--attach", paths[0])
-        with patch.object(memo.Chat, "sealed_epoch", lambda self, room: (1, key)):
+        with patch.object(memo.Chat, "sealed_epoch", lambda self, room, state: (1, key)):
             self.assertEqual(chat.send(ROOM, "sealed note", files=chat.args.attach), 0)
         put = [f for op, f in board.sent if op == "blob.put"][0]
         self.assertEqual((put["filename"], put["media_type"]), ("sealed.bin", "application/octet-stream"))

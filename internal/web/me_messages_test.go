@@ -20,6 +20,9 @@ func TestMessagesRoutesRenderShellsOnly(t *testing.T) {
 		{"/me/messages/" + room, `data-mode="conversation" data-tab="active" data-room="` + room + `"`},
 		{"/me/messages/new?to=" + fp + "&tier=sealed", `data-to="` + fp + `" data-tier="sealed"`},
 		{"/me/messages/new?to=%3Cscript%3E", `data-to="" data-tier="private"`},
+		{"/me/messages/new", `<h1>New conversation</h1>`},
+		{"/me/messages/new?group=1", `<h1>New group</h1>`},
+		{"/me/messages/" + room, `<h1 class="sr-only">Conversation</h1>`},
 	} {
 		s := &testService{}
 		w := httptest.NewRecorder()

@@ -6,6 +6,7 @@ import (
 	"swarmmemo/internal/board"
 	"swarmmemo/internal/find"
 	"swarmmemo/internal/references"
+	"swarmmemo/internal/roomwire"
 )
 
 // inputMaxes are the input bounds forms state that are not published limits
@@ -18,6 +19,8 @@ var inputMaxes = map[string]int{
 	"room":            max(board.SlugMaxChars, 1+sha256.Size*2),
 	"feed_name":       board.FeedNameBytes,
 	"group_name":      board.ConversationNameMax,
+	"handle":          board.HandleMaxChars,
+	"room_summary":    roomwire.SummaryMax,
 	"subject_query":   board.SubjectQueryMaxBytes,
 	"find_query":      find.QueryMaxBytes,
 	"reference_query": references.QueryBytes,

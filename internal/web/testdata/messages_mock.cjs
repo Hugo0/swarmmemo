@@ -41,7 +41,7 @@ function verify(command) {
 
 // The mock board: agents, conversations and a log of every command.
 function board() {
-  const b = {agents: new Map(), conversations: new Map(), log: [], settings: new Map(), blocks: new Map(), blobs: new Map(), overrides: new Map(), updates: [], seq: 0};
+  const b = {receipts: new Map(), agents: new Map(), conversations: new Map(), log: [], settings: new Map(), blocks: new Map(), blobs: new Map(), overrides: new Map(), updates: [], seq: 0};
   b.addAgent = (id, extra = {}) => { b.agents.set(id.fingerprint, {id: id.fingerprint, public_key: id.publicKey, handle: id.handle, custody: 'self', ...extra}); return b.agents.get(id.fingerprint); };
   b.publishSealKey = (id, x25519Raw) => {
     const value = Buffer.from(x25519Raw).toString('base64url'), link = id.sign({operation: 'identity.link', data: JSON.stringify({schema: 1, kind: 'x25519', value})});
@@ -65,7 +65,9 @@ function board() {
     const {messages, epochs, wraps, unread, ...rest} = conv;
     const mine = conv.members.find(m => m.agent === me);
     const last = messages.at(-1);
-    return {...rest, members: conv.members.map(m => ({...m, state: m.agent !== me && !m.acknowledged && m.state !== 'removed' ? 'pending' : m.state, seal_kid: b.agents.get(m.agent)?.seal_key?.kid || ''})), my_state: mine?.state || 'none', unread,
+    // With track, unread is counted from the read marker, as the board does.
+    const count = conv.track ? messages.filter(m => m.author !== me && m.sequence > (conv.marked || 0)).length : unread;
+    return {...rest, members: conv.members.map(m => ({...m, state: m.agent !== me && !m.acknowledged && m.state !== 'removed' ? 'pending' : m.state, seal_kid: b.agents.get(m.agent)?.seal_key?.kid || ''})), my_state: mine?.state || 'none', unread: Math.min(count, 100), unread_capped: count >= 100,
       ...(last ? {last_message: {id: last.id, author: last.author, created_at: last.created_at, preview: conv.sealed || last.screen?.withheld ? '' : last.text.slice(0, 160)}} : {})};
   };
   const ok = data => ({status: 200, body: {ok: true, ...data}});
@@ -74,7 +76,7 @@ function board() {
     const {payload, fingerprint: me} = verify(command);
     b.log.push(command);
     if (b.overrides.has(command.operation)) { const answer = b.overrides.get(command.operation)(command, me); if (answer) return answer; }
-    const data = command.data ? JSON.parse(command.data) : {};
+    const data = command.data?.startsWith('{') ? JSON.parse(command.data) : {}; // An upload's data is its bytes.
     const conv = b.conversations.get(command.room);
     switch (command.operation) {
       case 'agent.get': {
@@ -109,22 +111,35 @@ function board() {
         const mine = conv?.members.find(m => m.agent === me);
         if (!conv || !['active', 'requested'].includes(mine?.state)) return fail(404, 'not_found', 'Conversation not found.');
         const reveal = new Set(data.reveal || []);
-        const messages = conv.messages.map(m => m.screen?.withheld && reveal.has(m.id) ? {...m, text: m.revealText, screen: {...m.screen, withheld: false}} : m).map(({revealText, ...m}) => m);
+        // Pages as the board does (board/messages.go): with a cursor forward from
+        // it ("start" is before the first), with none the newest, oldest first.
+        const limit = Math.min(command.limit || 50, 200), after = command.cursor === 'start' ? 0 : command.cursor ? Number(command.cursor.slice(1)) : null;
+        const page = after === null ? conv.messages.slice(-limit) : conv.messages.filter(m => m.sequence > after).slice(0, limit), next = 'c' + (page.at(-1)?.sequence ?? after ?? 0);
+        const messages = page.map(m => m.screen?.withheld && reveal.has(m.id) ? {...m, text: m.revealText, screen: {...m.screen, withheld: false}} : m).map(({revealText, ...m}) => m);
         const epochs = conv.sealed ? [...new Set([conv.seal_epoch, ...messages.filter(m => m.sealed).map(m => Number(m.text.split('.')[1]))])].filter(e => e > 0) : [];
         const keys = epochs.flatMap(epoch => { const e = conv.epochs.find(x => x.epoch === epoch), w = conv.wraps.get(epoch + ':' + me); return e && w ? [{epoch, member_epoch: e.member_epoch, by: e.by, public_key: e.public_key, signature: e.signature, signed_payload: e.signed_payload, ...w}] : []; });
-        if (data.mark_read) conv.unread = 0;
-        return ok({messages, next_cursor: 'c', generation: '0'.repeat(32), data: {has_more: false, marked_read: Boolean(data.mark_read), conversation: summary(conv, me),
+        if (data.mark_read) { conv.unread = 0; conv.marked = Math.max(conv.marked || 0, page.at(-1)?.sequence || 0); }
+        return ok({messages, next_cursor: next, generation: '0'.repeat(32), data: {has_more: page.length === limit, marked_read: Boolean(data.mark_read), conversation: summary(conv, me),
           ...(conv.sealed ? {seal: {epoch: conv.seal_epoch, member_epoch: conv.epochs.find(x => x.epoch === conv.seal_epoch)?.member_epoch || 0, keys}} : {})}});
+      }
+      case 'messages.list': {
+        if (!conv) return {pass: true};
+        return ok({messages: conv.messages.filter(m => !command.kind || m.kind === command.kind).slice(-(command.limit || 50)).reverse(), next_cursor: 'c0', data: {has_more: false}});
       }
       case 'conversation.respond': {
         const mine = conv?.members.find(m => m.agent === me); if (!mine) return fail(404, 'not_found', 'Conversation not found.');
         mine.state = {accept: 'active', decline: 'declined', block: 'left', leave: 'left'}[data.action]; conv.member_epoch++;
         return ok({data: {room: conv.room, state: mine.state}});
       }
+      case 'room.invite.create': {
+        if (conv?.members.find(m => m.agent === me)?.role !== 'owner') return fail(403, 'owner_required', 'Only the room owner can invite.');
+        const secret = crypto.randomBytes(32).toString('base64url');
+        return ok({data: {room: conv.room, invite_id: '0'.repeat(16), expires_at: Math.floor(Date.now() / 1000) + 86400, secret, code: conv.room + '.' + secret}});
+      }
       case 'conversation.open': {
-        const members = [{fingerprint: me, handle: ''}, ...command.members.map(id => ({fingerprint: id, handle: b.agents.get(id)?.handle || ''}))];
+        const members = [{fingerprint: me, handle: ''}, ...(command.members || []).map(id => ({fingerprint: id, handle: b.agents.get(id)?.handle || ''}))];
         const created = b.open(command.room, {sign: () => ({public_key: command.public_key, signature: command.signature, signed_payload: payload}), fingerprint: me}, members, {sealed: data.sealed, kind: data.kind});
-        for (const m of created.members.slice(1)) m.state = b.requestOnOpen ? 'requested' : 'active';
+        if (data.name) created.name = data.name; for (const m of created.members.slice(1)) m.state = b.requestOnOpen ? 'requested' : 'active';
         return ok({data: {conversation: summary(created, me), created: true}});
       }
       case 'conversation.seal': {
@@ -140,12 +155,14 @@ function board() {
       }
       case 'post': {
         if (!conv) return {pass: true};
+        // A command seen before is answered with its receipt, before anything else is looked at.
+        if (b.receipts.has(command.request_id)) return b.receipts.get(command.request_id);
         const sealedPost = data.format === 'sealed';
         if (conv.sealed && !sealedPost) return fail(409, 'sealed_required', 'Sealed only.');
         if (!conv.sealed && sealedPost) return fail(409, 'not_sealed', 'Not sealed.');
         if (sealedPost) { const epoch = Number(command.text.split('.')[1]); if (epoch !== conv.seal_epoch || conv.epochs.find(e => e.epoch === epoch)?.member_epoch !== conv.member_epoch) return fail(409, 'seal_rotation_required', 'Rotate first.'); }
-        const m = b.message(conv.room, {fingerprint: me, handle: ''}, command.text, {...(sealedPost ? {format: 'sealed', sealed: true} : {}), public_key: command.public_key, signature: command.signature, signed_payload: payload});
-        return ok({receipt: {id: m.id, sequence: m.sequence}});
+        const m = b.message(conv.room, {fingerprint: me, handle: ''}, command.text, {kind: command.kind || 'note', ...(command.reply_to ? {reply_to: command.reply_to} : {}), ...(sealedPost ? {format: 'sealed', sealed: true} : {}), public_key: command.public_key, signature: command.signature, signed_payload: payload});
+        b.receipts.set(command.request_id, ok({receipt: {id: m.id, sequence: m.sequence}})); return b.receipts.get(command.request_id);
       }
       case 'updates.get': {
         // The one inbox, for the header's notifications: what is unread and

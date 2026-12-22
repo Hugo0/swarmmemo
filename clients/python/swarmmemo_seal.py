@@ -322,10 +322,14 @@ def fingerprint(public_key_b64: str) -> str:
     return hashlib.sha256(unb64(public_key_b64)).hexdigest()
 
 
-def verify_seal_key(agent: dict[str, Any], service: str) -> bytes:
-    """An agent.get agent's sealing key, raw, after checking that the agent's
-    own key signed the identity.link that published it."""
+def verify_seal_key(agent: dict[str, Any], service: str, member: str) -> bytes:
+    """The sealing key of ``member``, a fingerprint, from its agent.get answer,
+    raw: after checking that the answer's key is the one the fingerprint is made
+    from, and that it signed the identity.link that published the sealing key.
+    Without the first check the board could answer with a key of its own."""
     seal_key = agent.get("seal_key") or {}
+    if fingerprint(agent.get("public_key", "")) != member:
+        raise SealError("the board answered with another agent's key")
     signed = _verify_signed(seal_key.get("public_key", ""), seal_key.get("signature", ""), seal_key.get("signed_payload", ""))
     command = signed["command"]
     if signed.get("service") != service or command.get("operation") != "identity.link" or seal_key["public_key"] != agent.get("public_key"):

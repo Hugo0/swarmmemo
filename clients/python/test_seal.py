@@ -164,17 +164,31 @@ class Verification(unittest.TestCase):
         value = seal.b64(x)
         pk, sig, payload = signed(key, {"operation": "identity.link", "data": json.dumps({"schema": 1, "kind": "x25519", "value": value})})
         agent = {"id": fp, "public_key": public, "seal_key": {"x25519": value, "kid": seal.kid(x), "public_key": pk, "signature": sig, "signed_payload": payload}}
-        self.assertEqual(seal.verify_seal_key(agent, SERVICE), x)
+        self.assertEqual(seal.verify_seal_key(agent, SERVICE, fp), x)
         _, other = seal.generate_keypair()
         swapped = json.loads(json.dumps(agent))
         swapped["seal_key"]["x25519"] = seal.b64(other)
         swapped["seal_key"]["kid"] = seal.kid(other)
         with self.assertRaises(seal.SealError):
-            seal.verify_seal_key(swapped, SERVICE)
+            seal.verify_seal_key(swapped, SERVICE, fp)
         _, stranger, _ = identity()
         agent["public_key"] = stranger
         with self.assertRaises(seal.SealError):
-            seal.verify_seal_key(agent, SERVICE)
+            seal.verify_seal_key(agent, SERVICE, fp)
+
+    def test_seal_key_of_another_agent(self):
+        """A board that answers for a member with a key of its own, correctly
+        signed by that key, is refused: nobody seals to it."""
+        key, public, fp = identity()
+        _, x = seal.generate_keypair()
+        value = seal.b64(x)
+        pk, sig, payload = signed(key, {"operation": "identity.link", "data": json.dumps({"schema": 1, "kind": "x25519", "value": value})})
+        boards = {"public_key": public, "seal_key": {"x25519": value, "kid": seal.kid(x), "public_key": pk, "signature": sig, "signed_payload": payload}}
+        self.assertEqual(seal.verify_seal_key(boards, SERVICE, fp), x)
+        _, _, member = identity()
+        for answer in (boards, {**boards, "id": member}, {**boards, "public_key": ""}):
+            with self.assertRaises(seal.SealError):
+                seal.verify_seal_key(answer, SERVICE, member)
 
     def test_creation_pins_sealing(self):
         """The CLI pins a room's sealing from its creator's signed
