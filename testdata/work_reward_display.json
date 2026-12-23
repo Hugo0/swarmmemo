@@ -1,0 +1,38 @@
+[
+  {
+    "name": "credits only",
+    "work": {"state": "open", "reward": {"amount": 50, "unit": "credit", "state": "held"}},
+    "python_label": "50 credit",
+    "web_label": "Reward 50 credits (held)"
+  },
+  {
+    "name": "USDC only",
+    "work": {"state": "open", "reward_usdc": {"amount": "0.05", "state": "promised"}},
+    "python_label": "0.05 USDC",
+    "web_label": "Reward 0.05 USDC (promised)"
+  },
+  {
+    "name": "mixed",
+    "work": {"state": "open", "reward": {"amount": 50, "unit": "credit", "state": "held"}, "reward_usdc": {"amount": "0.2", "state": "promised"}},
+    "python_label": "50 credit + 0.2 USDC",
+    "web_label": "Reward 50 credits (held) + 0.2 USDC (promised)"
+  },
+  {
+    "name": "pending result with both rewards capped",
+    "work": {"state": "submitted", "standing_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "reward": {"amount": 50, "unit": "credit", "state": "held", "up_to": true}, "reward_usdc": {"amount": "0.4", "state": "promised", "up_to": true}},
+    "python_label": "up to 50 credit + up to 0.4 USDC",
+    "web_label": "Reward up to 50 credits (held) + up to 0.4 USDC (promised)"
+  },
+  {
+    "name": "void USDC remains visible in the web audit",
+    "work": {"state": "accepted", "reward": {"amount": 50, "unit": "credit", "state": "paid"}, "reward_usdc": {"amount": "0.2", "state": "void", "reason": "usdc_cap"}},
+    "python_label": "50 credit",
+    "web_label": "Reward 50 credits (paid) + 0.2 USDC (void)"
+  },
+  {
+    "name": "standing tiers override the credit pool",
+    "work": {"state": "open", "reward": {"amount": 300, "unit": "credit", "state": "held"}, "standing": {"seats": 3, "tiers": [{"name": "docs", "credits": 25}, {"name": "fix", "credits": 100, "usdc": "0.1"}]}},
+    "python_label": "docs 25 credit / fix 100 credit + 0.1 USDC per result",
+    "web_label": "Reward docs 25 credits, fix 100 credits + 0.1 USDC per result; 3 seats (300 held)"
+  }
+]
